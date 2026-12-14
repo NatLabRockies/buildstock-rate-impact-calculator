@@ -79,3 +79,39 @@ class TestComponentExtraction:
         for col in COMPONENT_COLUMNS:
             assert col in df.columns
             assert df.schema[col] == pl.Float64
+
+
+class TestBlankEnergyTierUnit:
+    def test_blank_unit_next_to_per_kw_tier_matches_hand_bill(self) -> None:
+        """A blank unit after a kWh/kW tier is billed as kWh/kW.
+
+        Rate: the first 150 kWh per kW of demand at 6.402 cents, the rest at
+        4.737 cents. Only the first tier names its unit. Load: a flat 10 kW.
+
+        By hand: the first tier holds 150 x 10 = 1,500 kWh a month, 18,000 kWh
+        a year. The year's use is 10 x 8,760 = 87,600 kWh, so 69,600 kWh fall
+        in the last tier.
+        """
+        rate = (
+            UrdbRateBuilder(validate_pysam=False)
+            .basic_info("Test Per-kW Tier Rate", "Test Utility", "Commercial")
+            .simple_flat_rate(0.10)
+            .to_pysam_dict()
+        )
+        rate["energyratestructure"] = [
+            [
+                {"max": 150, "unit": "kWh/kW", "rate": 0.05637, "adj": 0.00765},
+                {"rate": 0.03972, "adj": 0.00765},
+            ]
+        ]
+
+        calc = UtilityBillCalculator()
+        records = [{"bldg_id": 1, "upgrade": 0, "load_array": np.full(8760, 10.0)}]
+        df = calc.calculate_batch_bills(records, rate)
+
+        row = df.row(0, named=True)
+        assert row["error"] is None
+        by_hand = 18_000 * 0.06402 + 69_600 * 0.04737
+        assert row["electricity_annual_energy_charge"] == pytest.approx(
+            by_hand, rel=1e-3
+        )
