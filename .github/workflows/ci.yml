@@ -96,7 +96,13 @@ jobs:
           name: bric-zips
 
       - name: Unzip
+        if: runner.os != 'Windows'
         run: unzip -q BRIC-*-${{ matrix.platform }}.zip
+
+      # bash on the Windows runner has no unzip; 7-Zip is on the image.
+      - name: Unzip (Windows)
+        if: runner.os == 'Windows'
+        run: 7z x -bso0 -bsp0 BRIC-*-${{ matrix.platform }}.zip
 
       # Runs the same start script a user double-clicks: first-run unpack,
       # then the app on a fixed port without opening a browser.
