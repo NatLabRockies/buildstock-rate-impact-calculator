@@ -115,3 +115,39 @@ class TestBlankEnergyTierUnit:
         assert row["electricity_annual_energy_charge"] == pytest.approx(
             by_hand, rel=1e-3
         )
+
+
+class TestLastEnergyTierMarkedKwh:
+    def test_open_last_kwh_tier_after_per_kw_tier_matches_hand_bill(self) -> None:
+        """ "The rest" marked kWh after a kWh/kW tier is billed in full.
+
+        Rate: the first 300 kWh per kW of demand at 10 cents (unit kWh/kW),
+        the rest at 6 cents (unit kWh, no upper limit). Load: a flat 10 kW.
+
+        By hand: the first tier holds 300 x 10 = 3,000 kWh a month, 36,000 kWh
+        a year. The year's use is 10 x 8,760 = 87,600 kWh, so 51,600 kWh fall
+        in the last tier.
+        """
+        rate = (
+            UrdbRateBuilder(validate_pysam=False)
+            .basic_info("Test Per-kW Tier Rate", "Test Utility", "Commercial")
+            .simple_flat_rate(0.10)
+            .to_pysam_dict()
+        )
+        rate["energyratestructure"] = [
+            [
+                {"max": 300, "unit": "kWh/kW", "rate": 0.10},
+                {"unit": "kWh", "rate": 0.06},
+            ]
+        ]
+
+        calc = UtilityBillCalculator()
+        records = [{"bldg_id": 1, "upgrade": 0, "load_array": np.full(8760, 10.0)}]
+        df = calc.calculate_batch_bills(records, rate)
+
+        row = df.row(0, named=True)
+        assert row["error"] is None
+        by_hand = 36_000 * 0.10 + 51_600 * 0.06  # $6,696
+        assert row["electricity_annual_energy_charge"] == pytest.approx(
+            by_hand, rel=1e-3
+        )

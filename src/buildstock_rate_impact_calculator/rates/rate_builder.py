@@ -1762,6 +1762,7 @@ class UrdbRateBuilder:
 
         cleaned = cls.from_dict(rate_dict, validate_pysam=False).build()
         cls._fill_blank_energy_tier_units(cleaned)
+        cls._match_last_energy_tier_unit(cleaned)
         pysam_params = ur_tools.URDBv8_to_ElectricityRates(cleaned)
         # Safety net: PySAM's replace() rejects empty tuples/lists for matrix fields
         return {
@@ -1769,6 +1770,35 @@ class UrdbRateBuilder:
             for k, v in pysam_params.items()
             if not (isinstance(v, (list, tuple)) and len(v) == 0)
         }
+
+    @staticmethod
+    def _match_last_energy_tier_unit(rate_structure: Dict[str, Any]) -> None:
+        """
+        Give an open-ended last energy tier the kWh/kW unit of the tiers before it.
+
+        Some URDB rates size every energy tier of a period per kW of demand
+        (unit "kWh/kW") and then mark the last tier, the one with no upper
+        limit, as plain "kWh". That tier holds "all the rest" whichever unit it
+        carries, but PySAM computes the wrong energy charge when the two units
+        sit in one period. Relabel that last tier as kWh/kW, so the period has
+        one unit.
+
+        A period is changed only when every tier before the last is kWh/kW and
+        the last tier is kWh with no "max". Any other mix of units is left as
+        it is.
+
+        Args:
+            rate_structure: Cleaned rate dict from ``build()``; modified in place.
+        """
+        per_kw = RateUnit.KWH_PER_KW.value
+        for period_tiers in rate_structure.get("energyratestructure", []):
+            if len(period_tiers) < 2:
+                continue
+            last = period_tiers[-1]
+            if last.get("unit") != RateUnit.KWH.value or last.get("max") is not None:
+                continue
+            if all(tier.get("unit") == per_kw for tier in period_tiers[:-1]):
+                last["unit"] = per_kw
 
     # ==========================================================================
     # DEBUGGING AND INSPECTION METHODS
