@@ -107,3 +107,78 @@ class TestDemandRatchetRate:
         row = df.row(0, named=True)
         assert row["error"] is None
         assert row["electricity_annual_demand_charge"] > 0
+
+    @staticmethod
+    def _ratchet_rate(marked_months: list[bool]) -> dict:
+        """$10 per kW of monthly peak, with a 50% ratchet on the marked months."""
+        builder = (
+            UrdbRateBuilder(validate_pysam=False)
+            .basic_info("Test Ratchet Rate", "Test Utility", "Commercial")
+            .simple_flat_rate(0.10)
+        )
+        builder.add_flat_demand_tier(0, None, 10.0)
+        builder.set_flat_demand_months([0] * 12)
+        rate = builder.to_pysam_dict()
+        rate["lookbackmonths"] = marked_months
+        rate["lookbackpercent"] = 0.5
+        rate["lookbackrange"] = 0
+        return rate
+
+    @staticmethod
+    def _load_with_monthly_peaks(peaks_kw: list[float]) -> np.ndarray:
+        """A 30 kW load with one hour at the given peak in each month."""
+        days = [31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31]
+        load = np.full(8760, 30.0)
+        first_hour = 0
+        for peak, n_days in zip(peaks_kw, days):
+            load[first_hour + 10] = peak
+            first_hour += n_days * 24
+        return load
+
+    ALL_MONTHS = [True] * 12
+    JUNE_TO_SEPTEMBER = [5 <= month <= 8 for month in range(12)]
+
+    @pytest.mark.parametrize(
+        "peaks_kw, marked_months, billed_kw",
+        [
+            # Floor of 50 kW (half of February's 100): the four months under
+            # 50 kW are billed on 50 kW. 730 kW of peaks becomes 765 kW.
+            (
+                [90, 100, 80, 60, 40, 40, 55, 60, 45, 40, 50, 70],
+                ALL_MONTHS,
+                765,
+            ),
+            # The high month is the last one. The year before is taken to be
+            # the same, so December still lifts January to November.
+            ([40] * 11 + [100], ALL_MONTHS, 100 + 11 * 50),
+            # Only summer peaks set the floor: July's 90 kW gives 45 kW, and
+            # January's 100 kW gives nothing. The ten 40 kW months are billed
+            # on 45 kW.
+            (
+                [100, 40, 40, 40, 40, 40, 90, 40, 40, 40, 40, 40],
+                JUNE_TO_SEPTEMBER,
+                100 + 90 + 10 * 45,
+            ),
+            # The high month is not a marked month, so there is no floor.
+            ([100] + [40] * 11, JUNE_TO_SEPTEMBER, 100 + 11 * 40),
+        ],
+    )
+    def test_ratchet_demand_charge_matches_hand_bill(
+        self, peaks_kw, marked_months, billed_kw
+    ) -> None:
+        """Each month is billed on the larger of its own peak and the floor."""
+        calc = UtilityBillCalculator()
+        records = [
+            {
+                "bldg_id": 1,
+                "upgrade": 0,
+                "load_array": self._load_with_monthly_peaks(peaks_kw),
+            }
+        ]
+        df = calc.calculate_batch_bills(records, self._ratchet_rate(marked_months))
+
+        row = df.row(0, named=True)
+        assert row["error"] is None
+        assert row["electricity_annual_demand_charge"] == pytest.approx(
+            billed_kw * 10.0
+        )
