@@ -79,3 +79,39 @@ class TestComponentExtraction:
         for col in COMPONENT_COLUMNS:
             assert col in df.columns
             assert df.schema[col] == pl.Float64
+
+
+class TestTouDemandTierLimits:
+    def test_one_tier_period_next_to_tiered_period_matches_hand_bill(self) -> None:
+        """An off-peak period with one price bills next to a tiered on-peak period.
+
+        Rate: off-peak demand at $2 per kW; on-peak demand (12:00 to 18:00)
+        at $10 per kW for the first 100 kW and $8 per kW above that.
+        Load, the same every day: 150 kW in the on-peak hours, 60 kW otherwise.
+
+        By hand, each month: off-peak 60 x $2 = $120; on-peak
+        100 x $10 + 50 x $8 = $1,400. A year is 12 x $1,520.
+        """
+        builder = (
+            UrdbRateBuilder(validate_pysam=False)
+            .basic_info("Test TOU Demand Rate", "Test Utility", "Commercial")
+            .simple_flat_rate(0.10)
+            .enable_demand_charges()
+            .add_demand_tier(0, None, 2.0)
+            .add_demand_tier(1, 100, 10.0)
+            .add_demand_tier(1, None, 8.0)
+        )
+        on_peak = [
+            [1 if 12 <= hour < 18 else 0 for hour in range(24)] for _ in range(12)
+        ]
+        builder.set_demand_schedule(on_peak)
+        rate = builder.to_pysam_dict()
+
+        one_day = [150.0 if 12 <= hour < 18 else 60.0 for hour in range(24)]
+        calc = UtilityBillCalculator()
+        records = [{"bldg_id": 1, "upgrade": 0, "load_array": np.tile(one_day, 365)}]
+        df = calc.calculate_batch_bills(records, rate)
+
+        row = df.row(0, named=True)
+        assert row["error"] is None
+        assert row["electricity_annual_demand_charge"] == pytest.approx(12 * 1520.0)
