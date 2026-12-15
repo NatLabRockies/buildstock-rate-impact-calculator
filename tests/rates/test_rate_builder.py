@@ -164,3 +164,82 @@ def test_flat_demand_months_must_reference_existing_periods():
 def test_set_flat_demand_months_requires_12_entries():
     with pytest.raises(ValueError):
         _base_builder().set_flat_demand_months([0] * 11)
+
+
+# ── A last energy tier marked kWh after kWh/kW tiers ──────────────────────────
+
+# PySAM's code for the unit of an energy tier's size, column 3 of ur_ec_tou_mat.
+_UNIT_KWH = 0
+_UNIT_KWH_PER_KW = 1
+
+
+def _energy_tier_rate(*tiers: dict) -> dict:
+    """A rate with one energy period made of the tiers given."""
+    rate = _base_builder().to_pysam_dict()
+    rate["energyratestructure"] = [[dict(tier) for tier in tiers]]
+    return rate
+
+
+def _energy_tier_units_in_pysam(rate: dict) -> list[int]:
+    params = UrdbRateBuilder.prepare_for_pysam(rate)
+    return [int(row[3]) for row in params["ur_ec_tou_mat"]]
+
+
+_FIRST_300_PER_KW = {"max": 300, "unit": "kWh/kW", "rate": 0.10}
+_NEXT_300_PER_KW = {"max": 600, "unit": "kWh/kW", "rate": 0.08}
+_THE_REST_IN_KWH = {"unit": "kWh", "rate": 0.06}
+
+
+def test_open_last_kwh_tier_takes_the_per_kw_unit_of_the_tier_before_it():
+    """kWh/kW, then "the rest" marked kWh: both reach PySAM as kWh/kW."""
+    units = _energy_tier_units_in_pysam(
+        _energy_tier_rate(_FIRST_300_PER_KW, _THE_REST_IN_KWH)
+    )
+    assert units == [_UNIT_KWH_PER_KW, _UNIT_KWH_PER_KW]
+
+
+def test_open_last_kwh_tier_after_several_per_kw_tiers_is_changed_too():
+    units = _energy_tier_units_in_pysam(
+        _energy_tier_rate(_FIRST_300_PER_KW, _NEXT_300_PER_KW, _THE_REST_IN_KWH)
+    )
+    assert units == [_UNIT_KWH_PER_KW] * 3
+
+
+def test_last_kwh_tier_with_an_upper_limit_is_left():
+    """A limit in kWh means something, so the unit is not touched."""
+    last = dict(_THE_REST_IN_KWH, max=50_000)
+    units = _energy_tier_units_in_pysam(_energy_tier_rate(_FIRST_300_PER_KW, last))
+    assert units == [_UNIT_KWH_PER_KW, _UNIT_KWH]
+
+
+def test_last_kwh_tier_is_left_when_an_earlier_tier_is_kwh():
+    """kWh, kWh/kW, kWh: more than the last tier is in kWh, so nothing changes."""
+    first = {"max": 1000, "unit": "kWh", "rate": 0.12}
+    units = _energy_tier_units_in_pysam(
+        _energy_tier_rate(first, _NEXT_300_PER_KW, _THE_REST_IN_KWH)
+    )
+    assert units == [_UNIT_KWH, _UNIT_KWH_PER_KW, _UNIT_KWH]
+
+
+def test_all_kwh_tiers_are_converted_as_before():
+    first = {"max": 1000, "unit": "kWh", "rate": 0.12}
+    units = _energy_tier_units_in_pysam(_energy_tier_rate(first, _THE_REST_IN_KWH))
+    assert units == [_UNIT_KWH, _UNIT_KWH]
+
+
+def test_last_energy_tier_unit_is_matched_period_by_period():
+    """Each period is looked at on its own."""
+    rate = _energy_tier_rate(_FIRST_300_PER_KW, _THE_REST_IN_KWH)
+    rate["energyratestructure"].append([{"unit": "kWh", "rate": 0.08}])
+    params = UrdbRateBuilder.prepare_for_pysam(rate)
+    units_by_period = {}
+    for row in params["ur_ec_tou_mat"]:
+        units_by_period.setdefault(int(row[0]), []).append(int(row[3]))
+    assert units_by_period[1] == [_UNIT_KWH_PER_KW, _UNIT_KWH_PER_KW]
+    assert units_by_period[2] == [_UNIT_KWH]
+
+
+def test_matching_the_last_energy_tier_unit_does_not_change_the_rate_passed_in():
+    rate = _energy_tier_rate(_FIRST_300_PER_KW, _THE_REST_IN_KWH)
+    UrdbRateBuilder.prepare_for_pysam(rate)
+    assert rate["energyratestructure"][0][1]["unit"] == "kWh"
