@@ -1543,30 +1543,21 @@ class UrdbRateBuilder:
         Raises:
             RateValidationError: If URDB v8 compliance issues are found
         """
-        # Check for correct camelCase field names
-        required_camel_case_fields = {
-            "lookbackMonths": "lookbackmonths",
-            "lookbackPercent": "lookbackpercent",
-            "lookbackRange": "lookbackrange",
-        }
-
-        for correct_field, wrong_field in required_camel_case_fields.items():
-            if wrong_field in rate_structure:
-                raise RateValidationError(
-                    f"Found incorrect field name '{wrong_field}' - should be '{correct_field}'"
-                )
-
-        # Validate lookbackMonths format if present
-        if "lookbackMonths" in rate_structure:
-            lookback_months = rate_structure["lookbackMonths"]
+        # Demand ratchet (look-back) fields. URDB rate files and PySAM's
+        # URDBv8_to_ElectricityRates use the lowercase names (lookbackmonths,
+        # lookbackpercent, lookbackrange), so those must pass through untouched.
+        # This builder's own setters use camelCase. Both spellings get the same
+        # format check.
+        for field in ("lookbackMonths", "lookbackmonths"):
+            if field not in rate_structure:
+                continue
+            lookback_months = rate_structure[field]
             if not isinstance(lookback_months, list) or len(lookback_months) != 12:
                 raise RateValidationError(
-                    "lookbackMonths must be array of exactly 12 boolean values"
+                    f"{field} must be array of exactly 12 boolean values"
                 )
             if not all(isinstance(val, bool) for val in lookback_months):
-                raise RateValidationError(
-                    "lookbackMonths must contain only boolean values"
-                )
+                raise RateValidationError(f"{field} must contain only boolean values")
 
         # Validate rate units
         for period_tiers in rate_structure.get("energyratestructure", []):

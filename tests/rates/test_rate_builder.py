@@ -246,3 +246,63 @@ def test_filling_a_blank_tier_unit_does_not_change_the_rate_passed_in():
     rate = _two_tier_rate("kWh/kW", None)
     UrdbRateBuilder.prepare_for_pysam(rate)
     assert "unit" not in rate["energyratestructure"][0][1]
+
+
+# ── Demand ratchet (look-back) fields from URDB ───────────────────────────────
+
+
+def _urdb_ratchet_rate(percent: float = 0.5) -> dict:
+    """A flat-demand rate with a demand ratchet, written the way URDB writes it.
+
+    URDB rate files use lowercase names for the ratchet fields, and give the
+    percent as a fraction (0.5 = 50%).
+    """
+    builder = _base_builder()
+    builder.add_flat_demand_tier(0, None, 10.0)
+    builder.set_flat_demand_months([0] * 12)
+    rate = builder.to_pysam_dict()
+    rate["lookbackmonths"] = [True] * 12
+    rate["lookbackpercent"] = percent
+    rate["lookbackrange"] = 0
+    return rate
+
+
+def test_urdb_lowercase_lookback_fields_are_accepted():
+    """A ratchet rate straight from URDB is not refused."""
+    params = UrdbRateBuilder.prepare_for_pysam(_urdb_ratchet_rate())
+    assert params["ur_dc_enable"] == 1
+
+
+def test_urdb_lowercase_lookback_fields_reach_pysam():
+    """The ratchet is handed to PySAM, not dropped on the way."""
+    params = UrdbRateBuilder.prepare_for_pysam(_urdb_ratchet_rate(percent=0.5))
+
+    assert params["ur_enable_billing_demand"]
+    percentages = params["ur_billing_demand_lookback_percentages"]
+    assert len(percentages) == 12
+    assert all(row[0] == pytest.approx(50.0) for row in percentages)
+
+
+def test_rate_without_lookback_fields_has_no_billing_demand():
+    """A rate with no ratchet is converted as before."""
+    rate = _urdb_ratchet_rate()
+    for field in ("lookbackmonths", "lookbackpercent", "lookbackrange"):
+        del rate[field]
+
+    params = UrdbRateBuilder.prepare_for_pysam(rate)
+    assert not params.get("ur_enable_billing_demand")
+
+
+@pytest.mark.parametrize(
+    "bad_months",
+    [
+        [True] * 11,  # wrong length
+        [1] * 12,  # not booleans
+        "all",  # not a list
+    ],
+)
+def test_urdb_lowercase_lookback_months_format_is_checked(bad_months):
+    rate = _urdb_ratchet_rate()
+    rate["lookbackmonths"] = bad_months
+    with pytest.raises(RateValidationError):
+        UrdbRateBuilder.prepare_for_pysam(rate)

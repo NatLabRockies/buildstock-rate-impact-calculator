@@ -115,3 +115,31 @@ class TestBlankEnergyTierUnit:
         assert row["electricity_annual_energy_charge"] == pytest.approx(
             by_hand, rel=1e-3
         )
+
+
+class TestDemandRatchetRate:
+    def test_urdb_ratchet_rate_is_billed(self) -> None:
+        """A rate with URDB's lowercase ratchet fields bills without an error.
+
+        Only checks that a bill comes back. The size of the demand charge on a
+        ratchet rate is a separate question.
+        """
+        builder = (
+            UrdbRateBuilder(validate_pysam=False)
+            .basic_info("Test Ratchet Rate", "Test Utility", "Commercial")
+            .simple_flat_rate(0.10)
+        )
+        builder.add_flat_demand_tier(0, None, 10.0)
+        builder.set_flat_demand_months([0] * 12)
+        rate = builder.to_pysam_dict()
+        rate["lookbackmonths"] = [True] * 12
+        rate["lookbackpercent"] = 0.5
+        rate["lookbackrange"] = 0
+
+        calc = UtilityBillCalculator()
+        records = [{"bldg_id": 1, "upgrade": 0, "load_array": np.full(8760, 40.0)}]
+        df = calc.calculate_batch_bills(records, rate)
+
+        row = df.row(0, named=True)
+        assert row["error"] is None
+        assert row["electricity_annual_demand_charge"] > 0
