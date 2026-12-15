@@ -1705,6 +1705,51 @@ class UrdbRateBuilder:
             .simple_flat_rate(energy_rate)
         )
 
+    # Months looked back when a URDB rate marks ratchet months but gives no
+    # look-back range: the 11 months before the billed month.
+    _RATCHET_LOOKBACK_MONTHS = 11
+
+    @staticmethod
+    def _correct_demand_ratchet(
+        pysam_params: Dict[str, Any], rate_structure: Dict[str, Any]
+    ) -> None:
+        """
+        Rewrite the demand ratchet inputs that PySAM's converter gets wrong.
+
+        A ratchet bills each month on the larger of that month's own peak and
+        a share (``lookbackpercent``) of the highest peak in the months looked
+        back to. ``URDBv8_to_ElectricityRates`` writes it in a way that bills
+        each month on the share of its own peak instead, so the ratchet acts
+        as a discount:
+
+        - ``ur_billing_demand_lookback_percentages`` has 12 rows of
+          [percent, count the month's own peak]. The converter leaves the
+          second value at 0, so the month's own peak is not counted in full.
+        - The 12 rows are one shared list, so every month gets the percent,
+          also the months that ``lookbackmonths`` does not mark.
+        - URDB gives ``lookbackrange`` 0 together with ``lookbackmonths``, and
+          the converter passes the 0 on as "look back 0 months".
+
+        PySAM applies a row's percent to that month's peak when another month
+        looks back at it. So a marked month is one whose peak can set the
+        floor for the other months.
+
+        Only a rate with a percent and at least one marked month is touched.
+        Modifies ``pysam_params`` in place.
+        """
+        percent = rate_structure.get("lookbackpercent")
+        months = rate_structure.get("lookbackmonths")
+        if not percent or not months or not any(months):
+            return
+
+        pysam_params["ur_billing_demand_lookback_percentages"] = [
+            [percent * 100.0 if marked else 0.0, 1.0] for marked in months
+        ]
+        if not rate_structure.get("lookbackrange"):
+            pysam_params["ur_billing_demand_lookback_period"] = (
+                UrdbRateBuilder._RATCHET_LOOKBACK_MONTHS
+            )
+
     @staticmethod
     def _fill_blank_energy_tier_units(rate_structure: Dict[str, Any]) -> None:
         """
@@ -1754,6 +1799,7 @@ class UrdbRateBuilder:
         cleaned = cls.from_dict(rate_dict, validate_pysam=False).build()
         cls._fill_blank_energy_tier_units(cleaned)
         pysam_params = ur_tools.URDBv8_to_ElectricityRates(cleaned)
+        cls._correct_demand_ratchet(pysam_params, cleaned)
         # Safety net: PySAM's replace() rejects empty tuples/lists for matrix fields
         return {
             k: v

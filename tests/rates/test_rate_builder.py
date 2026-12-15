@@ -306,3 +306,48 @@ def test_urdb_lowercase_lookback_months_format_is_checked(bad_months):
     rate["lookbackmonths"] = bad_months
     with pytest.raises(RateValidationError):
         UrdbRateBuilder.prepare_for_pysam(rate)
+
+
+# ── Demand ratchet: what PySAM is given ───────────────────────────────────────
+# ur_billing_demand_lookback_percentages has one row per month:
+# [percent, 1 if the month's own peak counts in full].
+
+_JUNE_TO_SEPTEMBER = [5 <= month <= 8 for month in range(12)]
+
+
+def test_ratchet_counts_each_months_own_peak():
+    """Every month is billed on at least its own peak, not on a share of it."""
+    params = UrdbRateBuilder.prepare_for_pysam(_urdb_ratchet_rate())
+    rows = params["ur_billing_demand_lookback_percentages"]
+    assert [row[1] for row in rows] == [1] * 12
+
+
+def test_ratchet_percent_goes_to_the_marked_months_only():
+    """Only the peaks of the months the rate marks can set the floor."""
+    rate = _urdb_ratchet_rate(percent=0.8)
+    rate["lookbackmonths"] = _JUNE_TO_SEPTEMBER
+
+    params = UrdbRateBuilder.prepare_for_pysam(rate)
+
+    percents = [row[0] for row in params["ur_billing_demand_lookback_percentages"]]
+    expected = [80.0 if marked else 0.0 for marked in _JUNE_TO_SEPTEMBER]
+    assert percents == pytest.approx(expected)
+
+
+def test_ratchet_looks_back_11_months_when_the_rate_gives_no_range():
+    """URDB gives a range of 0 next to marked months; PySAM must not get 0."""
+    params = UrdbRateBuilder.prepare_for_pysam(_urdb_ratchet_rate())
+    assert params["ur_billing_demand_lookback_period"] == 11
+
+
+def test_ratchet_keeps_a_range_the_rate_gives():
+    rate = _urdb_ratchet_rate()
+    rate["lookbackrange"] = 3
+    params = UrdbRateBuilder.prepare_for_pysam(rate)
+    assert params["ur_billing_demand_lookback_period"] == 3
+
+
+def test_zero_percent_ratchet_is_left_off():
+    """Ratchet fields with a percent of 0 do not switch a ratchet on."""
+    params = UrdbRateBuilder.prepare_for_pysam(_urdb_ratchet_rate(percent=0.0))
+    assert not params.get("ur_enable_billing_demand")
