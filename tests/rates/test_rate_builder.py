@@ -166,6 +166,88 @@ def test_set_flat_demand_months_requires_12_entries():
         _base_builder().set_flat_demand_months([0] * 11)
 
 
+# ── Energy tiers with a blank unit ────────────────────────────────────────────
+
+# PySAM's code for the unit of an energy tier's size, column 3 of ur_ec_tou_mat.
+_PYSAM_KWH = 0
+_PYSAM_KWH_PER_KW = 1
+
+
+def _two_tier_rate(first_unit: str | None, last_unit: str | None) -> dict:
+    """One period, two energy tiers: the first 150, then the rest.
+
+    A unit of None leaves the "unit" key out of the tier, the way URDB rate
+    files often do for the last tier.
+    """
+    rate = _base_builder().to_pysam_dict()
+    first = {"max": 150, "rate": 0.05637, "adj": 0.00765}
+    last = {"rate": 0.03972, "adj": 0.00765}
+    if first_unit is not None:
+        first["unit"] = first_unit
+    if last_unit is not None:
+        last["unit"] = last_unit
+    rate["energyratestructure"] = [[first, last]]
+    return rate
+
+
+def _tier_units_in_pysam(rate: dict) -> list[int]:
+    params = UrdbRateBuilder.prepare_for_pysam(rate)
+    return [int(row[3]) for row in params["ur_ec_tou_mat"]]
+
+
+def test_blank_tier_unit_takes_the_unit_of_the_other_tier():
+    """kWh/kW on the first tier, nothing on the last: both reach PySAM as kWh/kW."""
+    units = _tier_units_in_pysam(_two_tier_rate("kWh/kW", None))
+    assert units == [_PYSAM_KWH_PER_KW, _PYSAM_KWH_PER_KW]
+
+
+def test_empty_string_tier_unit_is_filled_too():
+    """A unit written as an empty string counts as blank."""
+    units = _tier_units_in_pysam(_two_tier_rate("kWh/kW", ""))
+    assert units == [_PYSAM_KWH_PER_KW, _PYSAM_KWH_PER_KW]
+
+
+@pytest.mark.parametrize(
+    "first_unit, last_unit",
+    [
+        (None, None),  # no unit anywhere
+        ("kWh", None),  # the named unit is plain kWh
+        ("kWh", "kWh"),  # nothing blank
+    ],
+)
+def test_plain_kwh_tiers_are_converted_as_before(first_unit, last_unit):
+    units = _tier_units_in_pysam(_two_tier_rate(first_unit, last_unit))
+    assert units == [_PYSAM_KWH, _PYSAM_KWH]
+
+
+def test_blank_tier_unit_is_left_when_the_other_tiers_disagree():
+    """A period that names both kWh and kWh/kW gives no single unit to copy."""
+    rate = _two_tier_rate("kWh/kW", None)
+    rate["energyratestructure"][0].insert(
+        1, {"max": 300, "unit": "kWh", "rate": 0.05, "adj": 0.0}
+    )
+    units = _tier_units_in_pysam(rate)
+    assert units == [_PYSAM_KWH_PER_KW, _PYSAM_KWH, _PYSAM_KWH]
+
+
+def test_blank_tier_unit_is_filled_period_by_period():
+    """Each period is looked at on its own."""
+    rate = _two_tier_rate("kWh/kW", None)
+    rate["energyratestructure"].append([{"rate": 0.08, "adj": 0.0}])
+    params = UrdbRateBuilder.prepare_for_pysam(rate)
+    units_by_period = {}
+    for row in params["ur_ec_tou_mat"]:
+        units_by_period.setdefault(int(row[0]), []).append(int(row[3]))
+    assert units_by_period[1] == [_PYSAM_KWH_PER_KW, _PYSAM_KWH_PER_KW]
+    assert units_by_period[2] == [_PYSAM_KWH]
+
+
+def test_filling_a_blank_tier_unit_does_not_change_the_rate_passed_in():
+    rate = _two_tier_rate("kWh/kW", None)
+    UrdbRateBuilder.prepare_for_pysam(rate)
+    assert "unit" not in rate["energyratestructure"][0][1]
+
+
 # ── Demand ratchet (look-back) fields from URDB ───────────────────────────────
 
 
