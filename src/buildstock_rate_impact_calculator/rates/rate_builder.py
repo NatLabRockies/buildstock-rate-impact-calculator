@@ -1705,6 +1705,30 @@ class UrdbRateBuilder:
             .simple_flat_rate(energy_rate)
         )
 
+    @staticmethod
+    def _fill_blank_energy_tier_units(rate_structure: Dict[str, Any]) -> None:
+        """
+        Give an energy tier with no unit the unit of the other tiers in its period.
+
+        URDB often writes the unit on the first tier of a period only, for
+        example ``kWh/kW`` (a tier sized per kW of demand), and leaves it blank
+        on the last tier. PySAM's converter reads a blank unit as plain kWh, so
+        the period mixes two kinds of tier and is billed far too low.
+
+        A blank unit is filled only when the tiers that do name a unit in the
+        same period all name the same one, and it is not plain kWh. A period
+        that names more than one unit is left as it is. Modifies
+        ``rate_structure`` in place.
+        """
+        for period_tiers in rate_structure.get("energyratestructure", []):
+            named_units = {tier["unit"] for tier in period_tiers if tier.get("unit")}
+            if len(named_units) != 1 or named_units == {RateUnit.KWH.value}:
+                continue
+            unit = next(iter(named_units))
+            for tier in period_tiers:
+                if not tier.get("unit"):
+                    tier["unit"] = unit
+
     @classmethod
     def prepare_for_pysam(cls, rate_dict: Dict[str, Any]) -> Dict[str, Any]:
         """
@@ -1728,6 +1752,7 @@ class UrdbRateBuilder:
         import PySAM.UtilityRateTools as ur_tools
 
         cleaned = cls.from_dict(rate_dict, validate_pysam=False).build()
+        cls._fill_blank_energy_tier_units(cleaned)
         pysam_params = ur_tools.URDBv8_to_ElectricityRates(cleaned)
         # Safety net: PySAM's replace() rejects empty tuples/lists for matrix fields
         return {
