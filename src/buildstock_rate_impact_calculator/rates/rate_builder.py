@@ -1715,6 +1715,40 @@ class UrdbRateBuilder:
         )
 
     @staticmethod
+    def _match_demand_tier_limits(rate_structure: Dict[str, Any]) -> None:
+        """
+        Give a one-tier time-of-use demand period the tier limits of the others.
+
+        PySAM wants every time-of-use demand period to have the same tier
+        limits. URDB rates often give the on-peak periods size tiers (the
+        first 2,000 kW, the next 3,000 kW, the rest) and the off-peak period
+        one price with no limit. PySAM refuses such a rate.
+
+        A period with a single tier and no limit is split into the same tiers
+        as the other periods, each at the period's one price, so its charge
+        does not change. This is done only when the periods that do have
+        tiers all have the same limits. Modifies ``rate_structure`` in place.
+        """
+        periods = rate_structure.get("demandratestructure") or []
+        tier_limits = {
+            tuple(tier.get("max") for tier in period)
+            for period in periods
+            if len(period) > 1
+        }
+        if len(tier_limits) != 1:
+            return
+        limits = next(iter(tier_limits))
+
+        for index, period in enumerate(periods):
+            if len(period) != 1 or period[0].get("max") is not None:
+                continue
+            price = {key: value for key, value in period[0].items() if key != "max"}
+            periods[index] = [
+                dict(price) if limit is None else dict(price, max=limit)
+                for limit in limits
+            ]
+
+    @staticmethod
     def _fill_blank_energy_tier_units(rate_structure: Dict[str, Any]) -> None:
         """
         Give an energy tier with no unit the unit of the other tiers in its period.
@@ -1762,6 +1796,7 @@ class UrdbRateBuilder:
 
         cleaned = cls.from_dict(rate_dict, validate_pysam=False).build()
         cls._fill_blank_energy_tier_units(cleaned)
+        cls._match_demand_tier_limits(cleaned)
         pysam_params = ur_tools.URDBv8_to_ElectricityRates(cleaned)
         # Safety net: PySAM's replace() rejects empty tuples/lists for matrix fields
         return {

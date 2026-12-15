@@ -246,3 +246,68 @@ def test_filling_a_blank_tier_unit_does_not_change_the_rate_passed_in():
     rate = _two_tier_rate("kWh/kW", None)
     UrdbRateBuilder.prepare_for_pysam(rate)
     assert "unit" not in rate["energyratestructure"][0][1]
+
+
+# ── Time-of-use demand periods with different tier limits ─────────────────────
+
+_NO_LIMIT = 1e38  # how PySAM writes "no upper limit" in ur_dc_tou_mat
+
+
+def _tou_demand_rate(on_peak_limits: list[list[float | None]]) -> dict:
+    """An off-peak period with one price, then one on-peak period per list.
+
+    Period 0 (off-peak): $2 per kW, no tiers.
+    Each on-peak period: $10 per kW up to its first limit, then $8, then $6...
+    On-peak hours are 12:00 to 18:00; the on-peak periods take turns by month.
+    """
+    builder = _base_builder().enable_demand_charges().add_demand_tier(0, None, 2.0)
+    for index, limits in enumerate(on_peak_limits):
+        for tier, limit in enumerate(limits):
+            builder.add_demand_tier(index + 1, limit, 10.0 - 2.0 * tier)
+    weekday = [
+        [1 + month % len(on_peak_limits) if 12 <= hour < 18 else 0 for hour in range(24)]
+        for month in range(12)
+    ]
+    builder.set_demand_schedule(weekday)
+    return builder.to_pysam_dict()
+
+
+def _demand_tiers_in_pysam(rate: dict) -> dict[int, list[tuple[float, float]]]:
+    """(limit, price) of each tier, by PySAM period number (1 = our period 0)."""
+    params = UrdbRateBuilder.prepare_for_pysam(rate)
+    tiers: dict[int, list[tuple[float, float]]] = {}
+    for period, _tier, limit, price in params["ur_dc_tou_mat"]:
+        tiers.setdefault(int(period), []).append((limit, price))
+    return tiers
+
+
+def test_one_tier_demand_period_gets_the_limits_of_the_other_periods():
+    """The off-peak period is split at 100 kW too, at its one price."""
+    tiers = _demand_tiers_in_pysam(_tou_demand_rate([[100, None]]))
+    assert tiers[1] == [(100, 2.0), (pytest.approx(_NO_LIMIT), 2.0)]
+    assert tiers[2] == [(100, 10.0), (pytest.approx(_NO_LIMIT), 8.0)]
+
+
+def test_one_tier_demand_period_gets_every_limit():
+    """Three tiers on-peak give three tiers off-peak."""
+    tiers = _demand_tiers_in_pysam(_tou_demand_rate([[100, 500, None]]))
+    assert tiers[1] == [(100, 2.0), (500, 2.0), (pytest.approx(_NO_LIMIT), 2.0)]
+
+
+def test_demand_periods_without_tiers_are_converted_as_before():
+    """No period has tiers, so there are no limits to copy."""
+    tiers = _demand_tiers_in_pysam(_tou_demand_rate([[None]]))
+    assert tiers[1] == [(pytest.approx(_NO_LIMIT), 2.0)]
+    assert tiers[2] == [(pytest.approx(_NO_LIMIT), 10.0)]
+
+
+def test_one_tier_demand_period_is_left_when_the_other_periods_disagree():
+    """Limits of 100 kW and 200 kW give no single set of limits to copy."""
+    tiers = _demand_tiers_in_pysam(_tou_demand_rate([[100, None], [200, None]]))
+    assert tiers[1] == [(pytest.approx(_NO_LIMIT), 2.0)]
+
+
+def test_matching_demand_tier_limits_does_not_change_the_rate_passed_in():
+    rate = _tou_demand_rate([[100, None]])
+    UrdbRateBuilder.prepare_for_pysam(rate)
+    assert len(rate["demandratestructure"][0]) == 1
