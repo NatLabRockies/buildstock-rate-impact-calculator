@@ -112,6 +112,10 @@ ME,3266,5cd4a2385457a3250a54e9d7,medium,size_in_name,price,MGS-P-TOU Medium Gene
 ME,3266,5cd4a32b5457a3183a54e9da,large,size_in_name,price,LGS-S-TOU Large General Service Secondary Time of Use
 ME,3266,5cd4a72b5457a3ef4054e9de,medium,size_in_name,price,IGS-S-TOU Intermediate General Service Secondary Time of Use
 ME,3266,5cd4a7c35457a3183a54e9db,small,default_smallest,price,IGS-P-TOU General Service Primary Time of Use
+MI,4254,5d1102695457a33848de8450,small,rate_schedule,by_hand,General Service - Secondary (Rate GS)
+MI,4254,5d1121745457a35f68de8450,small,rate_schedule,by_hand,General Service Secondary Time of Use (GSTU)
+MI,4254,5d1124c85457a33848de8451,medium,rate_schedule,by_hand,General Demand Service - Secondary (Rate GSD)
+MI,4254,5d112bae5457a3493dde8451,large,rate_schedule,by_hand,"General Service - Primary, CVL 3 (Rate GP)"
 NH,15472,5d4458235457a3694adc8c3b,small,default_smallest,price,General Service Single-Phase
 NH,15472,5d4459ac5457a36e4fdc8c3b,small,default_smallest,price,General Service Three Phase
 NH,15472,5d4469015457a3b94cdc8c3f,small,default_smallest,price,General Time-of-Day Service Single Phase
