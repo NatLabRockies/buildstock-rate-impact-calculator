@@ -1,0 +1,229 @@
+"""Tests for the supply tables and the supply price lookup (issue #19)."""
+
+import csv
+from importlib.resources import files
+
+import pytest
+
+from buildstock_rate_impact_calculator.rates.supply_prices import (
+    SupplyClass,
+    find_supply_price,
+    load_supply_tables,
+    supply_class_for,
+)
+
+YEAR = 2024
+SMALL = [0.10] * 12
+MEDIUM = [0.08] * 12
+HOURLY = [0.05] * 12
+
+
+def _write(path, header, rows):
+    with path.open("w", encoding="utf-8", newline="") as fh:
+        writer = csv.writer(fh)
+        writer.writerow(header)
+        writer.writerows(rows)
+    return path
+
+
+@pytest.fixture
+def tables(tmp_path):
+    """A user's own two files: three made-up utilities in a made-up state."""
+    tariffs = _write(
+        tmp_path / "my_tariffs.csv",
+        ["state", "label", "supply_class"],
+        [
+            ["XX", "rate_small", "small"],  # utility 111
+            ["XX", "rate_medium", "medium"],  # utility 111
+            ["XX", "rate_any_size", "small"],  # utility 222
+            ["XX", "rate_short_year", "all"],  # utility 333
+            ["XX", "rate_unpriced_class", "large"],  # utility 111 has no large class
+        ],
+    )
+    header = [
+        "state", "eiaid", "supply_class", "class_min_kw", "class_max_kw",
+        "year", "month", "supply_usd_per_kwh", "supply_usd_per_kw_month",
+    ]  # fmt: skip
+    rows = []
+    for month in range(1, 13):
+        # Utility 111 sets its classes by size: under 25 kW, and 25 to 200 kW.
+        rows.append(["XX", 111, "small", "", 25, YEAR, month, SMALL[month - 1], ""])
+        rows.append(["XX", 111, "medium", 25, 200, YEAR, month, MEDIUM[month - 1], 2.5])
+        # Utility 222: one class for everyone, and hourly pricing from 100 kW.
+        rows.append(["XX", 222, "small", "", "", YEAR, month, SMALL[month - 1], ""])
+        rows.append(["XX", 222, "large", 100, "", YEAR, month, HOURLY[month - 1], ""])
+        # Utility 333 has no price for December.
+        if month < 12:
+            rows.append(["XX", 333, "all", "", "", YEAR, month, 0.07, ""])
+    prices = _write(tmp_path / "my_prices.csv", header, rows)
+    return load_supply_tables(tariffs, prices)
+
+
+class TestLookupOnAUsersOwnTables:
+    def test_rate_not_in_the_list_is_not_delivery_only(self, tables):
+        price = find_supply_price(tables, "XX", 111, "some_bundled_rate", 10, YEAR)
+        assert price.delivery_only is False
+        assert price.missing_price is False
+        assert price.record_keys() == {}
+
+    def test_listed_rate_gets_the_12_prices_of_its_class(self, tables):
+        price = find_supply_price(tables, "XX", 111, "rate_small", 10, YEAR)
+        assert price.delivery_only is True
+        assert price.supply_class == "small"
+        assert price.usd_per_kwh == SMALL
+        assert price.usd_per_kw_month == [0.0] * 12  # blank in the file
+
+    def test_price_per_kw_is_read_when_the_class_has_one(self, tables):
+        price = find_supply_price(tables, "XX", 111, "rate_medium", 40, YEAR)
+        assert price.usd_per_kwh == MEDIUM
+        assert price.usd_per_kw_month == [2.5] * 12
+
+    def test_record_keys_are_the_two_supply_inputs_of_a_load_record(self, tables):
+        price = find_supply_price(tables, "XX", 111, "rate_medium", 40, YEAR)
+        assert price.record_keys() == {
+            "supply_usd_per_kwh": MEDIUM,
+            "supply_usd_per_kw_month": [2.5] * 12,
+        }
+
+    def test_building_outside_its_rates_class_moves_to_the_class_of_its_size(
+        self, tables
+    ):
+        too_big = find_supply_price(tables, "XX", 111, "rate_small", 40, YEAR)
+        too_small = find_supply_price(tables, "XX", 111, "rate_medium", 10, YEAR)
+        assert (too_big.supply_class, too_big.usd_per_kwh) == ("medium", MEDIUM)
+        assert (too_small.supply_class, too_small.usd_per_kwh) == ("small", SMALL)
+
+    def test_building_that_fits_no_class_keeps_its_rates_class(self, tables):
+        price = find_supply_price(tables, "XX", 111, "rate_medium", 900, YEAR)
+        assert price.supply_class == "medium"
+
+    def test_class_without_limits_gives_way_to_a_class_the_peak_reaches(self, tables):
+        below = find_supply_price(tables, "XX", 222, "rate_any_size", 99, YEAR)
+        reached = find_supply_price(tables, "XX", 222, "rate_any_size", 100, YEAR)
+        assert (below.supply_class, below.usd_per_kwh) == ("small", SMALL)
+        assert (reached.supply_class, reached.usd_per_kwh) == ("large", HOURLY)
+
+    def test_year_without_12_months_of_prices_is_a_missing_price(self, tables):
+        price = find_supply_price(tables, "XX", 333, "rate_short_year", 10, YEAR)
+        assert price.delivery_only is True
+        assert price.missing_price is True
+        assert price.record_keys() == {}
+
+    def test_year_not_in_the_table_is_a_missing_price(self, tables):
+        price = find_supply_price(tables, "XX", 111, "rate_small", 10, YEAR + 1)
+        assert price.missing_price is True
+
+    def test_rate_whose_own_class_has_no_price(self, tables):
+        # The rate is listed as "large", and utility 111 has no large class.
+        # A building that no class starting above 0 kW reaches has no price.
+        # One that reaches such a class is priced by its size, as any other.
+        unpriced = find_supply_price(tables, "XX", 111, "rate_unpriced_class", 10, YEAR)
+        by_size = find_supply_price(tables, "XX", 111, "rate_unpriced_class", 40, YEAR)
+        assert unpriced.delivery_only is True
+        assert unpriced.missing_price is True
+        assert (by_size.supply_class, by_size.usd_per_kwh) == ("medium", MEDIUM)
+
+    @pytest.mark.parametrize("eiaid", [111, "111", 111.0, "111.0"])
+    def test_utility_id_is_found_however_it_is_written(self, tables, eiaid):
+        price = find_supply_price(tables, "XX", eiaid, "rate_small", 10, YEAR)
+        assert price.usd_per_kwh == SMALL
+
+
+class TestSupplyClassFor:
+    def test_utility_with_no_classes_gives_none(self):
+        assert supply_class_for({}, "small", 10) is None
+
+    def test_pick_does_not_depend_on_the_order_of_the_classes(self):
+        # Two classes with the same limits both hold a 100 kW building.
+        small = SupplyClass(min_kw=None, max_kw=500)
+        medium = SupplyClass(min_kw=None, max_kw=500)
+        large = SupplyClass(min_kw=500, max_kw=None)
+        one_way = {"small": small, "medium": medium, "large": large}
+        other_way = {"large": large, "medium": medium, "small": small}
+        assert supply_class_for(one_way, "large", 100) == "medium"
+        assert supply_class_for(other_way, "large", 100) == "medium"
+
+    def test_highest_starting_class_wins_when_the_peak_reaches_several(self):
+        classes = {
+            "all": SupplyClass(min_kw=None, max_kw=None),
+            "medium": SupplyClass(min_kw=100, max_kw=None),
+            "large": SupplyClass(min_kw=400, max_kw=None),
+        }
+        assert supply_class_for(classes, "all", 50) == "all"
+        assert supply_class_for(classes, "all", 250) == "medium"
+        assert supply_class_for(classes, "all", 600) == "large"
+
+
+class TestTablesShippedWithBric:
+    """Flags that go up when the shipped tables change in a way that needs a look."""
+
+    @pytest.fixture(scope="class")
+    def shipped(self):
+        return load_supply_tables()
+
+    @pytest.fixture(scope="class")
+    def listed(self):
+        path = files("buildstock_rate_impact_calculator.data").joinpath(
+            "supply", "delivery_only_tariffs.csv"
+        )
+        with path.open("r", encoding="utf-8", newline="") as fh:
+            return list(csv.DictReader(fh))
+
+    def test_each_rate_is_listed_once_per_state(self, shipped, listed):
+        assert len(listed) > 200
+        assert len(shipped.delivery_only) == len(listed)
+
+    def test_no_rate_was_given_its_class_by_a_tie(self, listed):
+        assert [
+            r["label"] for r in listed if r["class_evidence"] == "rate_schedule_tie"
+        ] == []
+
+    def test_evidence_columns_hold_short_codes_only(self, listed):
+        # Notes written while sorting the rates stay out of the shipped table.
+        assert {r["status_evidence"] for r in listed} <= {
+            "price", "price_over_text", "supply_test", "sibling", "text_in_band", "by_hand",
+        }  # fmt: skip
+        assert {r["class_evidence"] for r in listed} <= {
+            "single_class", "hourly_service_in_name", "rate_schedule", "rate_schedule_voltage",
+            "rate_schedule_kw", "rate_schedule_size", "size_in_name", "kw_window",
+            "default_smallest", "override",
+        }  # fmt: skip
+
+    def test_every_class_has_12_months_in_each_year_it_has(self, shipped):
+        short = [
+            (key, year)
+            for key, c in shipped.classes.items()
+            for year, months in c.usd_per_kwh.items()
+            if len(months) != 12 and year < 2026
+        ]
+        assert short == []
+
+    def test_listed_rates_without_a_price_are_the_known_ones(self, shipped, listed):
+        # Con Edison's SC-9 time-of-day rates take hourly supply; no price is in the table.
+        missing = sorted(
+            r["name"]
+            for r in listed
+            if any(
+                find_supply_price(
+                    shipped, r["state"], r["eiaid"], r["label"], kw, YEAR
+                ).missing_price
+                for kw in (5, 50, 500, 5000)
+            )
+        )
+        assert missing == [
+            "SC-9 - General Large TOD Service [NYC]",
+            "SC-9 - General Large TOD Service [Westchester]",
+        ]
+
+    def test_duquesne_light_example(self, shipped):
+        # "GM - General Service Medium (Greater than or equal to 25 kW)", Duquesne Light, PA.
+        label, utility = "5d69572f5457a3a202c68cdb", 5487
+        medium = find_supply_price(shipped, "PA", utility, label, 40, YEAR)
+        small = find_supply_price(shipped, "PA", utility, label, 10, YEAR)
+        assert medium.supply_class == "medium"
+        assert medium.usd_per_kwh == pytest.approx(
+            [0.09149, 0.09149, 0.06376, 0.06376, 0.06376, 0.07611,
+             0.07611, 0.07611, 0.06762, 0.06762, 0.06762, 0.06747]
+        )  # fmt: skip
+        assert small.supply_class == "small"
+        assert small.usd_per_kwh[0] == pytest.approx(0.086296)
