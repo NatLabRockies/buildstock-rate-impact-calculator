@@ -300,3 +300,23 @@ class TestTablesShippedWithBric:
         )  # fmt: skip
         assert small.supply_class == "small"
         assert small.usd_per_kwh[0] == pytest.approx(0.086296)
+
+    def test_consumers_energy_example(self, shipped):
+        # Consumers Energy, MI: its classes have no size limits, so the rate decides the
+        # class and the building's size does not move it.
+        gs, gsd = "5d1102695457a33848de8450", "5d1124c85457a33848de8451"
+        for peak_kw in (3, 40, 900):
+            small = find_supply_price(shipped, "MI", 4254, gs, peak_kw, YEAR)
+            medium = find_supply_price(shipped, "MI", 4254, gsd, peak_kw, YEAR)
+            assert (small.supply_class, medium.supply_class) == ("small", "medium")
+        assert small.usd_per_kwh[0] == pytest.approx(0.098699)  # January
+        assert small.usd_per_kwh[6] == pytest.approx(0.110489)  # July
+        assert small.usd_per_kw_month == [0.0] * 12
+        assert medium.usd_per_kwh[6] == pytest.approx(0.041837)
+        assert medium.usd_per_kw_month[0] == pytest.approx(17.73)
+        assert medium.usd_per_kw_month[6] == pytest.approx(27.60)
+        # The time-of-use rate GSTU takes the price of Rate GS.
+        gstu = find_supply_price(
+            shipped, "MI", 4254, "5d1121745457a35f68de8450", 40, YEAR
+        )
+        assert gstu.usd_per_kwh == small.usd_per_kwh
