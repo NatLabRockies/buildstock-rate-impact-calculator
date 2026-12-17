@@ -1,0 +1,256 @@
+"""Which rates are delivery-only, and the supply price that goes with them.
+
+In states with retail choice, many URDB rates cover delivery only. The rate
+file does not say so reliably, and it does not hold the supply price. Two
+tables fill that in:
+
+* ``delivery_only_tariffs.csv``: the rates that cover delivery only, by state
+  and URDB label, each with the supply price class it takes (``small``,
+  ``medium``, ``large`` or ``all``).
+* ``supply_prices.csv``: the monthly supply price of each utility and class.
+
+BRIC ships a copy of both tables (``data/supply/``) and uses it by default.
+Every function here takes the tables as an input, so a user can pass their own
+files instead: the tables are data, and the steps below are the workflow.
+
+The tables and the rules come from ComStock's ``utility_bills`` measure, branch
+``utility-bills/supply-and-rate-eligibility`` (``resources/supply/`` and
+``measure.rb``): the same two file layouts, and the same rule for the price
+class of a building (:func:`supply_class_for`).
+
+Typical use, together with the supply charge of the bill calculator::
+
+    tables = load_supply_tables()
+    price = find_supply_price(tables, "NY", 13573, label, peak_kw=80, year=2024)
+    record = {"bldg_id": 1, "upgrade": 0, "load_array": load, **price.record_keys()}
+"""
+
+import csv
+from dataclasses import dataclass, field
+from importlib.resources import files
+from pathlib import Path
+
+_DATA_PKG = "buildstock_rate_impact_calculator.data"
+_TARIFFS_FILE = "delivery_only_tariffs.csv"
+_PRICES_FILE = "supply_prices.csv"
+
+PathLike = str | Path
+ClassKey = tuple[str, str, str]  # (state, utility EIA id, supply class)
+
+
+@dataclass
+class SupplyClass:
+    """One supply price class of one utility: its size limits and its prices."""
+
+    min_kw: float | None
+    max_kw: float | None
+    # year -> month (1 to 12) -> price
+    usd_per_kwh: dict[int, dict[int, float]] = field(default_factory=dict)
+    usd_per_kw_month: dict[int, dict[int, float]] = field(default_factory=dict)
+
+    @property
+    def sized_by_demand(self) -> bool:
+        return self.min_kw is not None or self.max_kw is not None
+
+    def holds(self, peak_kw: float) -> bool:
+        """Whether a building with this peak falls inside the class's limits."""
+        above_min = self.min_kw is None or peak_kw >= self.min_kw
+        below_max = self.max_kw is None or peak_kw < self.max_kw
+        return above_min and below_max
+
+    def has_year(self, year: int) -> bool:
+        """Whether the class has a price per kWh in all 12 months of the year."""
+        return len(self.usd_per_kwh.get(year, {})) == 12
+
+
+@dataclass
+class SupplyTables:
+    """The two supply tables, read into memory."""
+
+    # (state, URDB label) -> supply class of the rate
+    delivery_only: dict[tuple[str, str], str]
+    classes: dict[ClassKey, SupplyClass]
+
+
+@dataclass
+class SupplyPrice:
+    """What the tables say about one rate for one building.
+
+    ``delivery_only`` tells whether the rate is in the list of delivery-only
+    rates. When it is and a price was found, ``usd_per_kwh`` and
+    ``usd_per_kw_month`` hold the 12 monthly prices. When it is and no price
+    was found, they are ``None``: the rate cannot be billed in full.
+    """
+
+    delivery_only: bool
+    supply_class: str | None = None
+    usd_per_kwh: list[float] | None = None
+    usd_per_kw_month: list[float] | None = None
+
+    @property
+    def has_price(self) -> bool:
+        return self.usd_per_kwh is not None
+
+    @property
+    def missing_price(self) -> bool:
+        """A delivery-only rate with no supply price: its bill would be too low."""
+        return self.delivery_only and not self.has_price
+
+    def record_keys(self) -> dict[str, list[float]]:
+        """The supply price as the keys a load record takes; empty if none."""
+        if not self.has_price:
+            return {}
+        return {
+            "supply_usd_per_kwh": self.usd_per_kwh,
+            "supply_usd_per_kw_month": self.usd_per_kw_month,
+        }
+
+
+def _utility_id(eiaid: str | float) -> str:
+    """One spelling for a utility's EIA id, whether it came as 4176 or "4176"."""
+    return str(int(float(eiaid)))
+
+
+def _number(text: str | None) -> float | None:
+    return float(text) if text not in (None, "") else None
+
+
+def _open_table(path: PathLike | None, bundled_name: str):
+    if path is not None:
+        return Path(path).open("r", encoding="utf-8", newline="")
+    bundled = files(_DATA_PKG).joinpath("supply", bundled_name)
+    return bundled.open("r", encoding="utf-8", newline="")
+
+
+def load_supply_tables(
+    tariffs_csv: PathLike | None = None,
+    prices_csv: PathLike | None = None,
+) -> SupplyTables:
+    """Read the two supply tables.
+
+    Args:
+        tariffs_csv: A list of delivery-only rates, with the columns ``state``,
+            ``label`` and ``supply_class``. Default: the copy shipped with BRIC.
+        prices_csv: Monthly supply prices, with the columns ``state``,
+            ``eiaid``, ``supply_class``, ``class_min_kw``, ``class_max_kw``,
+            ``year``, ``month``, ``supply_usd_per_kwh`` and
+            ``supply_usd_per_kw_month``. Default: the copy shipped with BRIC.
+
+    Returns:
+        The tables, for :func:`find_supply_price`.
+    """
+    delivery_only: dict[tuple[str, str], str] = {}
+    with _open_table(tariffs_csv, _TARIFFS_FILE) as fh:
+        for row in csv.DictReader(fh):
+            delivery_only[(row["state"], row["label"])] = row["supply_class"]
+
+    classes: dict[ClassKey, SupplyClass] = {}
+    with _open_table(prices_csv, _PRICES_FILE) as fh:
+        for row in csv.DictReader(fh):
+            per_kwh = _number(row["supply_usd_per_kwh"])
+            if per_kwh is None:
+                continue
+            key = (row["state"], _utility_id(row["eiaid"]), row["supply_class"])
+            if key not in classes:
+                classes[key] = SupplyClass(
+                    min_kw=_number(row.get("class_min_kw")),
+                    max_kw=_number(row.get("class_max_kw")),
+                )
+            year, month = int(row["year"]), int(row["month"])
+            classes[key].usd_per_kwh.setdefault(year, {})[month] = per_kwh
+            per_kw = _number(row.get("supply_usd_per_kw_month")) or 0.0
+            classes[key].usd_per_kw_month.setdefault(year, {})[month] = per_kw
+    return SupplyTables(delivery_only=delivery_only, classes=classes)
+
+
+def supply_class_for(
+    classes: dict[str, SupplyClass], tariff_class: str, peak_kw: float
+) -> str | None:
+    """The supply class of one building on a delivery-only rate.
+
+    The rate's own class stands, unless the utility sets its classes by demand:
+
+    * A building outside the limits of the rate's class moves to the class
+      whose limits hold its peak. If several do, the first by name.
+    * A building in a class with no limits moves to a class that starts above
+      0 kW and that its peak reaches (for example hourly-priced service from
+      100 kW). If several do, the one that starts highest.
+
+    Args:
+        classes: The classes of the building's utility, by class name.
+        tariff_class: The class the rate takes in the list of delivery-only rates.
+        peak_kw: The building's highest hourly load in the year, in kW.
+
+    Returns:
+        The class name, or ``None`` if the utility has no class to give.
+    """
+    if not classes:
+        return None
+    own = classes.get(tariff_class)
+    sized = {name: c for name, c in classes.items() if c.sized_by_demand}
+
+    if own is not None and own.sized_by_demand:
+        if own.holds(peak_kw):
+            return tariff_class
+        # By name, so the pick does not depend on the order of the rows.
+        for name in sorted(sized):
+            if sized[name].holds(peak_kw):
+                return name
+        return tariff_class
+
+    reached = [
+        (c.min_kw, name)
+        for name, c in sized.items()
+        if (c.min_kw or 0) > 0 and c.holds(peak_kw)
+    ]
+    if reached:
+        return max(reached)[1]
+    return tariff_class if own is not None else None
+
+
+def find_supply_price(
+    tables: SupplyTables,
+    state: str,
+    eiaid: str | int,
+    label: str,
+    peak_kw: float,
+    year: int,
+) -> SupplyPrice:
+    """Look up whether a rate is delivery-only, and its supply price.
+
+    Args:
+        tables: From :func:`load_supply_tables`.
+        state: Two-letter state the building is billed in.
+        eiaid: EIA id of the building's electric utility.
+        label: URDB label of the rate.
+        peak_kw: The building's highest hourly load in the year, in kW.
+        year: The year whose 12 monthly prices to use.
+
+    Returns:
+        A :class:`SupplyPrice`. For a rate that is not in the list,
+        ``delivery_only`` is False. For a listed rate with no price for the
+        utility, class and year, ``missing_price`` is True.
+    """
+    tariff_class = tables.delivery_only.get((state, label))
+    if tariff_class is None:
+        return SupplyPrice(delivery_only=False)
+
+    utility = _utility_id(eiaid)
+    # Only classes with a price in every month of the year take part.
+    classes = {
+        name: c
+        for (st, util, name), c in tables.classes.items()
+        if st == state and util == utility and c.has_year(year)
+    }
+    supply_class = supply_class_for(classes, tariff_class, peak_kw)
+    found = classes.get(supply_class) if supply_class is not None else None
+    if found is None:
+        return SupplyPrice(delivery_only=True, supply_class=supply_class)
+    return SupplyPrice(
+        delivery_only=True,
+        supply_class=supply_class,
+        usd_per_kwh=[found.usd_per_kwh[year][m] for m in range(1, 13)],
+        usd_per_kw_month=[
+            found.usd_per_kw_month[year].get(m, 0.0) for m in range(1, 13)
+        ],
+    )
