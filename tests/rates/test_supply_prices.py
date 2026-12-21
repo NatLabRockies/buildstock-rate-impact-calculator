@@ -38,6 +38,7 @@ def tables(tmp_path):
             ["XX", "rate_any_size", "small"],  # utility 222
             ["XX", "rate_short_year", "all"],  # utility 333
             ["XX", "rate_unpriced_class", "large"],  # utility 111 has no large class
+            ["XX", "rate_late_prices", "all"],  # utility 444
         ],
     )
     header = [
@@ -55,6 +56,12 @@ def tables(tmp_path):
         # Utility 333 has no price for December.
         if month < 12:
             rows.append(["XX", 333, "all", "", "", YEAR, month, 0.07, ""])
+        # Utility 444: a full year before, and no price yet for October to
+        # December. The year after has a December price only.
+        rows.append(["XX", 444, "all", "", "", YEAR - 1, month, 0.06, 1.0])
+        if month < 10:
+            rows.append(["XX", 444, "all", "", "", YEAR, month, 0.07, 2.0])
+    rows.append(["XX", 444, "all", "", "", YEAR + 1, 12, 0.09, 3.0])
     prices = _write(tmp_path / "my_prices.csv", header, rows)
     return load_supply_tables(tariffs, prices)
 
@@ -103,15 +110,38 @@ class TestLookupOnAUsersOwnTables:
         assert (below.supply_class, below.usd_per_kwh) == ("small", SMALL)
         assert (reached.supply_class, reached.usd_per_kwh) == ("large", HOURLY)
 
-    def test_year_without_12_months_of_prices_is_a_missing_price(self, tables):
+    def test_full_year_has_no_month_from_an_earlier_year(self, tables):
+        price = find_supply_price(tables, "XX", 111, "rate_small", 10, YEAR)
+        assert price.months_from_earlier_years == 0
+
+    def test_month_without_a_price_takes_the_latest_earlier_year(self, tables):
+        price = find_supply_price(tables, "XX", 444, "rate_late_prices", 10, YEAR)
+        assert price.usd_per_kwh == [0.07] * 9 + [0.06] * 3
+        # The price per kW comes from the same year as the price per kWh.
+        assert price.usd_per_kw_month == [2.0] * 9 + [1.0] * 3
+        assert price.months_from_earlier_years == 3
+
+    def test_a_later_year_is_never_used(self, tables):
+        # December of the year after is in the table, and is not taken.
+        price = find_supply_price(tables, "XX", 444, "rate_late_prices", 10, YEAR)
+        assert price.usd_per_kwh[11] == 0.06
+        after = find_supply_price(tables, "XX", 444, "rate_late_prices", 10, YEAR + 1)
+        assert after.usd_per_kwh == [0.07] * 9 + [0.06] * 2 + [0.09]
+
+    def test_month_with_no_price_in_any_year_so_far_is_a_missing_price(self, tables):
         price = find_supply_price(tables, "XX", 333, "rate_short_year", 10, YEAR)
         assert price.delivery_only is True
         assert price.missing_price is True
         assert price.record_keys() == {}
 
-    def test_year_not_in_the_table_is_a_missing_price(self, tables):
-        price = find_supply_price(tables, "XX", 111, "rate_small", 10, YEAR + 1)
+    def test_year_before_the_table_is_a_missing_price(self, tables):
+        price = find_supply_price(tables, "XX", 111, "rate_small", 10, YEAR - 1)
         assert price.missing_price is True
+
+    def test_year_after_the_table_takes_the_latest_year(self, tables):
+        price = find_supply_price(tables, "XX", 111, "rate_small", 10, YEAR + 1)
+        assert price.usd_per_kwh == SMALL
+        assert price.months_from_earlier_years == 12
 
     def test_rate_whose_own_class_has_no_price(self, tables):
         # The rate is listed as "large", and utility 111 has no large class.
@@ -214,6 +244,26 @@ class TestTablesShippedWithBric:
             "SC-9 - General Large TOD Service [NYC]",
             "SC-9 - General Large TOD Service [Westchester]",
         ]
+
+    def test_con_edison_late_months_come_from_the_year_before(self, shipped):
+        # "SC-9 - General Large Low Tension Service [NYC]": the 2026 prices of
+        # Con Edison's medium class stop at September.
+        label = "5cd1fb5c5457a3c52754e9d4"
+        price = find_supply_price(shipped, "NY", 4226, label, 300, 2026)
+        last_year = find_supply_price(shipped, "NY", 4226, label, 300, 2025)
+        assert price.supply_class == "medium"
+        assert price.months_from_earlier_years == 3
+        assert price.usd_per_kwh[9:] == last_year.usd_per_kwh[9:]
+
+    def test_price_per_kw_adds_up_parts_from_separate_sources(self, shipped):
+        # PSE&G, medium class (150 to 500 kW), January 2026: capacity $8.2231
+        # plus transmission $13.5213 per kW. The two were once averaged with a
+        # $0 from the source that has a price per kWh only. "Rate Schedule GLP"
+        # is listed as small (under 150 kW); a 300 kW building moves to medium.
+        label = "60ff345e5457a32009225a34"
+        price = find_supply_price(shipped, "NJ", 15477, label, 300, 2026)
+        assert price.supply_class == "medium"
+        assert price.usd_per_kw_month[0] == pytest.approx(8.2231 + 13.5213, abs=1e-4)
 
     def test_duquesne_light_example(self, shipped):
         # "GM - General Service Medium (Greater than or equal to 25 kW)", Duquesne Light, PA.

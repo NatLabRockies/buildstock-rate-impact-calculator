@@ -58,9 +58,31 @@ class SupplyClass:
         below_max = self.max_kw is None or peak_kw < self.max_kw
         return above_min and below_max
 
-    def has_year(self, year: int) -> bool:
-        """Whether the class has a price per kWh in all 12 months of the year."""
-        return len(self.usd_per_kwh.get(year, {})) == 12
+    def prices_for(self, year: int) -> tuple[list[float], list[float], int] | None:
+        """The 12 monthly prices of a year, with missing months carried forward.
+
+        A month with no price in the year takes the same month of the latest
+        earlier year that has one. A later year is never used.
+
+        Returns:
+            The prices per kWh, the prices per kW and the number of months
+            taken from an earlier year; or ``None`` if a month has no price in
+            the year or any year before it.
+        """
+        per_kwh, per_kw, carried = [], [], 0
+        for month in range(1, 13):
+            priced = [
+                y
+                for y, months in self.usd_per_kwh.items()
+                if y <= year and month in months
+            ]
+            if not priced:
+                return None
+            source = max(priced)
+            carried += source != year
+            per_kwh.append(self.usd_per_kwh[source][month])
+            per_kw.append(self.usd_per_kw_month.get(source, {}).get(month, 0.0))
+        return per_kwh, per_kw, carried
 
 
 @dataclass
@@ -80,12 +102,15 @@ class SupplyPrice:
     rates. When it is and a price was found, ``usd_per_kwh`` and
     ``usd_per_kw_month`` hold the 12 monthly prices. When it is and no price
     was found, they are ``None``: the rate cannot be billed in full.
+    ``months_from_earlier_years`` counts the months whose price was carried
+    forward from an earlier year, because the year asked for has none.
     """
 
     delivery_only: bool
     supply_class: str | None = None
     usd_per_kwh: list[float] | None = None
     usd_per_kw_month: list[float] | None = None
+    months_from_earlier_years: int = 0
 
     @property
     def has_price(self) -> bool:
@@ -224,33 +249,37 @@ def find_supply_price(
         eiaid: EIA id of the building's electric utility.
         label: URDB label of the rate.
         peak_kw: The building's highest hourly load in the year, in kW.
-        year: The year whose 12 monthly prices to use.
+        year: The year whose 12 monthly prices to use. A month with no price
+            in that year takes the same month of the latest earlier year that
+            has one.
 
     Returns:
         A :class:`SupplyPrice`. For a rate that is not in the list,
         ``delivery_only`` is False. For a listed rate with no price for the
-        utility, class and year, ``missing_price`` is True.
+        utility and class, in some month of the year and every year before,
+        ``missing_price`` is True.
     """
     tariff_class = tables.delivery_only.get((state, label))
     if tariff_class is None:
         return SupplyPrice(delivery_only=False)
 
     utility = _utility_id(eiaid)
-    # Only classes with a price in every month of the year take part.
-    classes = {
-        name: c
-        for (st, util, name), c in tables.classes.items()
-        if st == state and util == utility and c.has_year(year)
-    }
+    # Only classes with a price for every month, from the year or an earlier
+    # one, take part.
+    classes, prices = {}, {}
+    for (st, util, name), c in tables.classes.items():
+        if st == state and util == utility:
+            found = c.prices_for(year)
+            if found is not None:
+                classes[name], prices[name] = c, found
     supply_class = supply_class_for(classes, tariff_class, peak_kw)
-    found = classes.get(supply_class) if supply_class is not None else None
-    if found is None:
+    if supply_class not in prices:
         return SupplyPrice(delivery_only=True, supply_class=supply_class)
+    per_kwh, per_kw, carried = prices[supply_class]
     return SupplyPrice(
         delivery_only=True,
         supply_class=supply_class,
-        usd_per_kwh=[found.usd_per_kwh[year][m] for m in range(1, 13)],
-        usd_per_kw_month=[
-            found.usd_per_kw_month[year].get(m, 0.0) for m in range(1, 13)
-        ],
+        usd_per_kwh=per_kwh,
+        usd_per_kw_month=per_kw,
+        months_from_earlier_years=carried,
     )
