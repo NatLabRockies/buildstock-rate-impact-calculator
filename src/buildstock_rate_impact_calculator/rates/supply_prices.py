@@ -9,6 +9,11 @@ tables fill that in:
   ``medium``, ``large`` or ``all``).
 * ``supply_prices.csv``: the monthly supply price of each utility and class.
 
+A small third file, ``supply_class_schedules.csv``, names the rate schedules
+each class covers. It only settles which class a building moves to when two
+classes cover the same sizes (BGE's ``medium`` for Schedules G and GS, and
+``medium_gl`` for GL and P).
+
 BRIC ships a copy of both tables (``data/supply/``) and uses it by default.
 Every function here takes the tables as an input, so a user can pass their own
 files instead: the tables are data, and the steps below are the workflow.
@@ -33,6 +38,7 @@ from pathlib import Path
 _DATA_PKG = "buildstock_rate_impact_calculator.data"
 _TARIFFS_FILE = "delivery_only_tariffs.csv"
 _PRICES_FILE = "supply_prices.csv"
+_SCHEDULES_FILE = "supply_class_schedules.csv"
 
 PathLike = str | Path
 ClassKey = tuple[str, str, str]  # (state, utility EIA id, supply class)
@@ -47,6 +53,8 @@ class SupplyClass:
     # year -> month (1 to 12) -> price
     usd_per_kwh: dict[int, dict[int, float]] = field(default_factory=dict)
     usd_per_kw_month: dict[int, dict[int, float]] = field(default_factory=dict)
+    # Rate schedule codes the class covers, such as {"GL"}; may be empty
+    schedule_codes: frozenset[str] = frozenset()
 
     @property
     def sized_by_demand(self) -> bool:
@@ -150,6 +158,8 @@ def _open_table(path: PathLike | None, bundled_name: str):
 def load_supply_tables(
     tariffs_csv: PathLike | None = None,
     prices_csv: PathLike | None = None,
+    *,
+    schedules_csv: PathLike | None = None,
 ) -> SupplyTables:
     """Read the two supply tables.
 
@@ -160,6 +170,11 @@ def load_supply_tables(
             ``eiaid``, ``supply_class``, ``class_min_kw``, ``class_max_kw``,
             ``year``, ``month``, ``supply_usd_per_kwh`` and
             ``supply_usd_per_kw_month``. Default: the copy shipped with BRIC.
+        schedules_csv: The rate schedule codes of each class, with the columns
+            ``state``, ``eiaid``, ``supply_class`` and ``schedule_codes``
+            (codes separated by ``;``). Default: the copy shipped with BRIC,
+            but only together with BRIC's own prices; with a user's own
+            prices and no file here, the classes carry no codes.
 
     Returns:
         The tables, for :func:`find_supply_price`.
@@ -185,6 +200,16 @@ def load_supply_tables(
             classes[key].usd_per_kwh.setdefault(year, {})[month] = per_kwh
             per_kw = _number(row.get("supply_usd_per_kw_month")) or 0.0
             classes[key].usd_per_kw_month.setdefault(year, {})[month] = per_kw
+
+    if schedules_csv is not None or prices_csv is None:
+        with _open_table(schedules_csv, _SCHEDULES_FILE) as fh:
+            for row in csv.DictReader(fh):
+                key = (row["state"], _utility_id(row["eiaid"]), row["supply_class"])
+                if key in classes:
+                    codes = (row.get("schedule_codes") or "").split(";")
+                    classes[key].schedule_codes = frozenset(
+                        c.strip().upper() for c in codes if c.strip()
+                    )
     return SupplyTables(delivery_only=delivery_only, classes=classes)
 
 
@@ -196,7 +221,8 @@ def supply_class_for(
     The rate's own class stands, unless the utility sets its classes by demand:
 
     * A building outside the limits of the rate's class moves to the class
-      whose limits hold its peak. If several do, the first by name.
+      whose limits hold its peak. If several do, the one that shares a rate
+      schedule code with the rate's class, then the first by name.
     * A building in a class with no limits moves to a class that starts above
       0 kW and that its peak reaches (for example hourly-priced service from
       100 kW). If several do, the one that starts highest.
@@ -217,11 +243,16 @@ def supply_class_for(
     if own is not None and own.sized_by_demand:
         if own.holds(peak_kw):
             return tariff_class
-        # By name, so the pick does not depend on the order of the rows.
-        for name in sorted(sized):
-            if sized[name].holds(peak_kw):
-                return name
-        return tariff_class
+        # A shared schedule code first, then the name, so the pick does not
+        # depend on the order of the rows.
+        holding = [name for name in sized if sized[name].holds(peak_kw)]
+        if not holding:
+            return tariff_class
+
+        def shares_no_code(name: str) -> bool:
+            return not own.schedule_codes & sized[name].schedule_codes
+
+        return min(holding, key=lambda name: (shares_no_code(name), name))
 
     reached = [
         (c.min_kw, name)
