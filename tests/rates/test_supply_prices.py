@@ -265,6 +265,29 @@ class TestTablesShippedWithBric:
         assert price.supply_class == "medium"
         assert price.usd_per_kw_month[0] == pytest.approx(8.2231 + 13.5213, abs=1e-4)
 
+    def test_late_2026_price_per_kw_keeps_its_transmission(self, shipped):
+        # PSE&G's collected transmission prices stop at October 2026. November
+        # and December take October's, so the price per kW stays whole instead
+        # of dropping to capacity alone.
+        label = "60ff345e5457a32009225a34"
+        price = find_supply_price(shipped, "NJ", 15477, label, 300, 2026)
+        assert price.usd_per_kw_month[10] == pytest.approx(price.usd_per_kw_month[9])
+        assert price.usd_per_kw_month[11] == pytest.approx(price.usd_per_kw_month[9])
+
+    def test_bge_medium_class_follows_the_rates_schedule(self, shipped):
+        # BGE prices its medium customers two ways: Schedule GL with transmission
+        # as a price per kW, Schedules G and GS with it inside the price per kWh.
+        # Both classes cover 25 to 600 kW. A 100 kW building, January 2026:
+        gl_label, g_label = "5d54716c5457a3674635a088", "539fb5d4ec4f024bc1dbf93f"
+        gl = find_supply_price(shipped, "MD", 1167, gl_label, 100, 2026)
+        g = find_supply_price(shipped, "MD", 1167, g_label, 100, 2026)
+        assert gl.supply_class == "medium_gl"
+        assert gl.usd_per_kwh[0] == pytest.approx(0.11453)
+        assert gl.usd_per_kw_month[0] == pytest.approx(5.63)
+        assert g.supply_class == "medium"
+        assert g.usd_per_kwh[0] == pytest.approx(0.14773)
+        assert g.usd_per_kw_month[0] == 0
+
     def test_duquesne_light_example(self, shipped):
         # "GM - General Service Medium (Greater than or equal to 25 kW)", Duquesne Light, PA.
         label, utility = "5d69572f5457a3a202c68cdb", 5487

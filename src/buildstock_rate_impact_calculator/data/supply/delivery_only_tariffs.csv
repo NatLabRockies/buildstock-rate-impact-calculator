@@ -74,11 +74,11 @@ MA,54913,5cd4a3b05457a34c3e54e9dd,large,rate_schedule,price,Western Massachusett
 MD,1167,539f6b9fec4f024411ec9f31,small,override,price,Schedule GS (Unbundled)
 MD,1167,539f704eec4f024411ecd85f,small,default_smallest,price,Schedule G (Unbundled) - Primary
 MD,1167,539fb5d4ec4f024bc1dbf93f,small,size_in_name,price,Schedule G (Unbundled) - Secondary
-MD,1167,539fb6c7ec4f024bc1dc042d,small,default_smallest,price,Schedule P (unbundled)
+MD,1167,539fb6c7ec4f024bc1dc042d,medium_gl,override,price,Schedule P (unbundled)
 MD,1167,539fc0a2ec4f024c27d89e1d,small,rate_schedule,price,Schedule GU (Unbundled)
 MD,1167,5d546a355457a3eb4635a086,small,size_in_name,sibling,Schedule G - Secondary
 MD,1167,5d546b255457a34d4435a086,small,default_smallest,sibling,Schedule G - Primary
-MD,1167,5d54716c5457a3674635a088,medium,rate_schedule_kw,price,Schedule GL General Service Large - Secondary Voltage
+MD,1167,5d54716c5457a3674635a088,medium_gl,rate_schedule_kw,price,Schedule GL General Service Large - Secondary Voltage
 MD,1167,5d5474e05457a34e5c35a088,large,kw_window,price,Schedule P Primary Voltage Service
 MD,5027,559c0d855457a3b563271883,small,default_smallest,supply_test,"TELECOMMUNICATIONS NETWORK SERVICE ""TN"""
 MD,5027,5d3f522a5457a3dc0edc8c3d,small,rate_schedule,price,"SMALL GENERAL SERVICE - SECONDARY SERVICE ""SGS-S"" Type I customers"
