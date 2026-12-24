@@ -208,6 +208,47 @@ class TestSupplyClassFor:
         assert supply_class_for(classes, "all", 250) == "medium"
         assert supply_class_for(classes, "all", 600) == "large"
 
+    def test_shared_schedule_code_wins_over_the_name(self):
+        # Two classes over the same 25 to 600 kW, for different schedules. A
+        # 100 kW building on a rate of the large class, which covers GL and P,
+        # takes the medium class that covers GL too, not the first by name.
+        classes = {
+            "medium": SupplyClass(25, 600, schedule_codes=frozenset({"G", "GS"})),
+            "medium_gl": SupplyClass(25, 600, schedule_codes=frozenset({"GL", "P"})),
+            "large": SupplyClass(600, None, schedule_codes=frozenset({"GL", "P"})),
+        }
+        assert supply_class_for(classes, "large", 100) == "medium_gl"
+
+    def test_without_schedule_codes_the_name_decides(self):
+        classes = {
+            "medium": SupplyClass(25, 600),
+            "medium_gl": SupplyClass(25, 600),
+            "large": SupplyClass(600, None),
+        }
+        assert supply_class_for(classes, "large", 100) == "medium"
+
+
+class TestScheduleCodesFile:
+    def test_codes_are_read_for_the_classes_in_the_prices(self, tmp_path):
+        tariffs = _write(tmp_path / "t.csv", ["state", "label", "supply_class"], [])
+        prices = _write(
+            tmp_path / "p.csv",
+            ["state", "eiaid", "supply_class", "class_min_kw", "class_max_kw",
+             "year", "month", "supply_usd_per_kwh", "supply_usd_per_kw_month"],
+            [["XX", 111, "small", "", 25, YEAR, m, 0.1, ""] for m in range(1, 13)],
+        )  # fmt: skip
+        schedules = _write(
+            tmp_path / "s.csv",
+            ["state", "eiaid", "supply_class", "schedule_codes"],
+            [["XX", 111, "small", "gs; GST"], ["XX", 111, "large", "LP"]],
+        )
+        tables = load_supply_tables(tariffs, prices, schedules_csv=schedules)
+        assert tables.classes[("XX", "111", "small")].schedule_codes == {"GS", "GST"}
+        assert ("XX", "111", "large") not in tables.classes
+
+    def test_users_own_prices_carry_no_codes_unless_given(self, tables):
+        assert all(not c.schedule_codes for c in tables.classes.values())
+
 
 class TestTablesShippedWithBric:
     """Flags that go up when the shipped tables change in a way that needs a look."""
@@ -324,6 +365,13 @@ class TestTablesShippedWithBric:
         assert g.supply_class == "medium"
         assert g.usd_per_kwh[0] == pytest.approx(0.14773)
         assert g.usd_per_kw_month[0] == 0
+
+    def test_bge_schedule_p_under_600_kw_takes_the_gl_class(self, shipped):
+        # "Schedule P Primary Voltage Service" is listed as large (600 kW and
+        # up). At 100 kW it moves to the medium class of its own schedules.
+        label = "5d5474e05457a34e5c35a088"
+        price = find_supply_price(shipped, "MD", 1167, label, 100, 2026)
+        assert price.supply_class == "medium_gl"
 
     def test_months_filled_from_the_month_before_keep_the_price_per_kw(self, shipped):
         # Potomac Edison (MD), medium class: no price was published for January
