@@ -225,7 +225,8 @@ def supply_class_for(
       schedule code with the rate's class, then the first by name.
     * A building in a class with no limits moves to a class that starts above
       0 kW and that its peak reaches (for example hourly-priced service from
-      100 kW). If several do, the one that starts highest.
+      100 kW). If several do, the one that starts highest, then the first by
+      name.
 
     Args:
         classes: The classes of the building's utility, by class name.
@@ -260,7 +261,8 @@ def supply_class_for(
         if (c.min_kw or 0) > 0 and c.holds(peak_kw)
     ]
     if reached:
-        return max(reached)[1]
+        # The highest start first, then the name, as above.
+        return min(reached, key=lambda c: (-c[0], c[1]))[1]
     return tariff_class if own is not None else None
 
 

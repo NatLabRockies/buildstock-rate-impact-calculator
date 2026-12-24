@@ -7,6 +7,7 @@ import pytest
 
 from buildstock_rate_impact_calculator.rates.supply_prices import (
     SupplyClass,
+    SupplyTables,
     find_supply_price,
     load_supply_tables,
     supply_class_for,
@@ -64,6 +65,30 @@ def tables(tmp_path):
     rows.append(["XX", 444, "all", "", "", YEAR + 1, 12, 0.09, 3.0])
     prices = _write(tmp_path / "my_prices.csv", header, rows)
     return load_supply_tables(tariffs, prices)
+
+
+def test_classes_that_start_at_the_same_kw_are_picked_by_name():
+    """A rate with no size limits, and two classes that both start at 100 kW."""
+    classes = {
+        "all": SupplyClass(min_kw=None, max_kw=None),
+        "small": SupplyClass(min_kw=100, max_kw=None),
+        "medium": SupplyClass(min_kw=100, max_kw=None),
+        "early": SupplyClass(min_kw=50, max_kw=None),
+    }
+    assert supply_class_for(classes, "all", 150) == "medium"
+    assert supply_class_for(classes, "all", 60) == "early"
+    assert supply_class_for(classes, "all", 10) == "all"
+
+
+def test_a_year_needs_the_months_1_to_12():
+    """Twelve prices are not enough when one is for a "month 13"."""
+    months = {m: 0.10 for m in (*range(1, 12), 13)}
+    tables = SupplyTables(
+        delivery_only={("XX", "rate"): "all"},
+        classes={("XX", "111", "all"): SupplyClass(None, None, {YEAR: months})},
+    )
+    price = find_supply_price(tables, "XX", 111, "rate", 10, YEAR)
+    assert price.missing_price is True
 
 
 class TestLookupOnAUsersOwnTables:
@@ -335,6 +360,45 @@ class TestTablesShippedWithBric:
         label = "5d5474e05457a34e5c35a088"
         price = find_supply_price(shipped, "MD", 1167, label, 100, 2026)
         assert price.supply_class == "medium_gl"
+
+    def test_months_filled_from_the_month_before_keep_the_price_per_kw(self, shipped):
+        # Potomac Edison (MD), medium class: no price was published for January
+        # and February 2026, so they take December 2025's. That is both parts,
+        # the price per kWh and the $15.18 per kW, not the first one alone.
+        label = "5bb51de45457a3157168a12a"  # Schedule PH, Type II
+        price = find_supply_price(shipped, "MD", 15263, label, 100, 2026)
+        before = find_supply_price(shipped, "MD", 15263, label, 100, 2025)
+        assert price.supply_class == "medium"
+        assert price.usd_per_kwh[:2] == [before.usd_per_kwh[11]] * 2
+        assert price.usd_per_kw_month[:2] == [before.usd_per_kw_month[11]] * 2
+        assert price.usd_per_kw_month[0] == pytest.approx(15.18)
+
+    def test_no_filled_month_drops_its_class_price_per_kw(self):
+        # In the shipped table, a filled month has a price per kW whenever the
+        # month before it has one.
+        with (
+            files("buildstock_rate_impact_calculator.data")
+            .joinpath("supply", "supply_prices.csv")
+            .open("r", encoding="utf-8", newline="") as fh
+        ):
+            rows = list(csv.DictReader(fh))
+        per_kw = {
+            (
+                r["state"],
+                r["eiaid"],
+                r["supply_class"],
+                int(r["year"]) * 12 + int(r["month"]),
+            ): float(r["supply_usd_per_kw_month"] or 0)
+            for r in rows
+        }
+        dropped = [
+            key
+            for r, key in zip(rows, per_kw)
+            if r["method"].endswith("_filled")
+            and per_kw[key] == 0
+            and per_kw.get((*key[:3], key[3] - 1), 0) > 0
+        ]
+        assert dropped == []
 
     def test_duquesne_light_example(self, shipped):
         # "GM - General Service Medium (Greater than or equal to 25 kW)", Duquesne Light, PA.
