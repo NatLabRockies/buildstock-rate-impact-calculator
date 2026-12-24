@@ -24,6 +24,11 @@ A fifth file, ``supply_charges_by_rate.csv``, holds supply charges that go with
 the rate, not with its class, some of them on part of the use only (Delmarva's
 transmission in Maryland). They come on top of the class price.
 
+Two more files, ``supply_prices_by_zone.csv`` and ``supply_zone_counties.csv``,
+hold the prices of a utility whose supply price depends on where the building is
+(Con Edison), and the zone of each county. They are used when the lookup is given
+the building's county; without it, the class price above is the zones' average.
+
 BRIC ships a copy of these tables (``data/supply/``) and uses it by default.
 Every function here takes the tables as an input, so a user can pass their own
 files instead: the tables are data, and the steps below are the workflow.
@@ -52,6 +57,8 @@ _PRICES_FILE = "supply_prices.csv"
 _SCHEDULES_FILE = "supply_class_schedules.csv"
 _STATUS_FILE = "bundled_or_unknown_tariffs.csv"
 _CHARGES_FILE = "supply_charges_by_rate.csv"
+_ZONE_PRICES_FILE = "supply_prices_by_zone.csv"
+_ZONE_COUNTIES_FILE = "supply_zone_counties.csv"
 
 # What the status table may say. A delivery-only rate needs a supply class, so
 # it belongs in the list of delivery-only rates instead.
@@ -150,6 +157,12 @@ class SupplyTables:
     other_status: dict[tuple[str, str], str] = field(default_factory=dict)
     # (state, URDB label) -> the rate's own supply charge
     charges_by_rate: dict[tuple[str, str], RateCharge] = field(default_factory=dict)
+    # (state, utility EIA id, supply class, zone) -> the zone's prices of the class
+    zone_prices: dict[tuple[str, str, str, str], SupplyClass] = field(
+        default_factory=dict
+    )
+    # (state, utility EIA id, county FIPS code) -> zone
+    zone_of_county: dict[tuple[str, str, str], str] = field(default_factory=dict)
 
 
 @dataclass
@@ -163,7 +176,8 @@ class SupplyPrice:
     ``months_from_earlier_years`` counts the months whose price was carried
     forward from an earlier year, because the year asked for has none.
     ``extra_charge`` is the rate's own supply charge on top of that price, if it
-    has one.
+    has one. ``zone`` names the zone whose price was used; ``None`` means the
+    price is the same everywhere, or the average of the utility's zones.
     """
 
     delivery_only: bool
@@ -172,6 +186,7 @@ class SupplyPrice:
     usd_per_kw_month: list[float] | None = None
     months_from_earlier_years: int = 0
     extra_charge: dict[str, Any] | None = None
+    zone: str | None = None
 
     @property
     def has_price(self) -> bool:
@@ -198,6 +213,22 @@ class SupplyPrice:
 def _utility_id(eiaid: str | float) -> str:
     """One spelling for a utility's EIA id, whether it came as 4176 or "4176"."""
     return str(int(float(eiaid)))
+
+
+def _county_fips(county: str | int) -> str:
+    """A county's five-digit FIPS code, from the code or from a GISJOIN id.
+
+    ComStock and ResStock name a county by its GISJOIN id: "G3600610" is New York
+    County, FIPS code 36061.
+    """
+    text = str(county).strip().upper()
+    if len(text) == 8 and text[0] == "G" and text[1:].isdigit():
+        return text[1:3] + text[4:7]
+    if text.isdigit() and len(text) in (4, 5):  # 4: a code that lost its first 0
+        return text.zfill(5)
+    raise ValueError(
+        f"county {county!r} is not a GISJOIN id (G3600610) or a FIPS code (36061)"
+    )
 
 
 def _number(text: str | None) -> float | None:
@@ -230,6 +261,14 @@ def _read_charges(path: PathLike | None) -> dict[tuple[str, str], RateCharge]:
     return charges
 
 
+def _add_month(prices: SupplyClass, row: dict[str, str]) -> None:
+    year, month = int(row["year"]), int(row["month"])
+    per_kwh = float(row["supply_usd_per_kwh"])
+    prices.usd_per_kwh.setdefault(year, {})[month] = per_kwh
+    per_kw = _number(row.get("supply_usd_per_kw_month")) or 0.0
+    prices.usd_per_kw_month.setdefault(year, {})[month] = per_kw
+
+
 def load_supply_tables(
     tariffs_csv: PathLike | None = None,
     prices_csv: PathLike | None = None,
@@ -237,6 +276,8 @@ def load_supply_tables(
     schedules_csv: PathLike | None = None,
     status_csv: PathLike | None = None,
     charges_csv: PathLike | None = None,
+    zone_prices_csv: PathLike | None = None,
+    zone_counties_csv: PathLike | None = None,
 ) -> SupplyTables:
     """Read the supply tables.
 
@@ -261,13 +302,21 @@ def load_supply_tables(
             means all of the use. Default: the copy shipped with BRIC, but only
             together with BRIC's own prices, because a user's own prices may
             already hold these charges.
+        zone_prices_csv: Monthly supply prices by zone, with the columns
+            ``state``, ``eiaid``, ``supply_class``, ``zone``, ``year``, ``month``,
+            ``supply_usd_per_kwh`` and ``supply_usd_per_kw_month``. Default: the
+            copy shipped with BRIC, but only together with BRIC's own prices.
+        zone_counties_csv: The zone of each county, with the columns ``state``,
+            ``eiaid``, ``county_fips`` and ``zone``. Goes with
+            ``zone_prices_csv``: give both or neither.
 
     Returns:
         The tables, for :func:`find_supply_price` and :func:`find_supply_status`.
 
     Raises:
         ValueError: If a ``supply_status`` is not ``bundled`` or ``unknown``, or
-            if a rate's charges have more than one limit of a kind.
+            if a rate's charges have more than one limit of a kind, or if only
+            one of the two zone files is given.
     """
     delivery_only: dict[tuple[str, str], str] = {}
     with _open_table(tariffs_csv, _TARIFFS_FILE) as fh:
@@ -277,8 +326,7 @@ def load_supply_tables(
     classes: dict[ClassKey, SupplyClass] = {}
     with _open_table(prices_csv, _PRICES_FILE) as fh:
         for row in csv.DictReader(fh):
-            per_kwh = _number(row["supply_usd_per_kwh"])
-            if per_kwh is None:
+            if _number(row["supply_usd_per_kwh"]) is None:
                 continue
             key = (row["state"], _utility_id(row["eiaid"]), row["supply_class"])
             if key not in classes:
@@ -286,10 +334,7 @@ def load_supply_tables(
                     min_kw=_number(row.get("class_min_kw")),
                     max_kw=_number(row.get("class_max_kw")),
                 )
-            year, month = int(row["year"]), int(row["month"])
-            classes[key].usd_per_kwh.setdefault(year, {})[month] = per_kwh
-            per_kw = _number(row.get("supply_usd_per_kw_month")) or 0.0
-            classes[key].usd_per_kw_month.setdefault(year, {})[month] = per_kw
+            _add_month(classes[key], row)
 
     if schedules_csv is not None or prices_csv is None:
         with _open_table(schedules_csv, _SCHEDULES_FILE) as fh:
@@ -315,11 +360,32 @@ def load_supply_tables(
     charges_by_rate = {}
     if charges_csv is not None or prices_csv is None:
         charges_by_rate = _read_charges(charges_csv)
+
+    if (zone_prices_csv is None) != (zone_counties_csv is None):
+        raise ValueError("give both zone_prices_csv and zone_counties_csv, or neither")
+    zone_prices: dict[tuple[str, str, str, str], SupplyClass] = {}
+    zone_of_county: dict[tuple[str, str, str], str] = {}
+    if zone_prices_csv is not None or prices_csv is None:
+        with _open_table(zone_prices_csv, _ZONE_PRICES_FILE) as fh:
+            for row in csv.DictReader(fh):
+                if _number(row["supply_usd_per_kwh"]) is None:
+                    continue
+                utility = row["state"], _utility_id(row["eiaid"])
+                zone_key = (*utility, row["supply_class"], row["zone"])
+                prices = zone_prices.setdefault(zone_key, SupplyClass(None, None))
+                _add_month(prices, row)
+        with _open_table(zone_counties_csv, _ZONE_COUNTIES_FILE) as fh:
+            for row in csv.DictReader(fh):
+                utility = row["state"], _utility_id(row["eiaid"])
+                fips = _county_fips(row["county_fips"])
+                zone_of_county[(*utility, fips)] = row["zone"]
     return SupplyTables(
         delivery_only=delivery_only,
         classes=classes,
         other_status=other_status,
         charges_by_rate=charges_by_rate,
+        zone_prices=zone_prices,
+        zone_of_county=zone_of_county,
     )
 
 
@@ -406,6 +472,8 @@ def find_supply_price(
     label: str,
     peak_kw: float,
     year: int,
+    *,
+    county: str | int | None = None,
 ) -> SupplyPrice:
     """Look up whether a rate is delivery-only, and its supply price.
 
@@ -418,6 +486,10 @@ def find_supply_price(
         year: The year whose 12 monthly prices to use. A month with no price
             in that year takes the same month of the latest earlier year that
             has one.
+        county: The building's county, as a GISJOIN id ("G3600610", as in ComStock
+            and ResStock) or a FIPS code ("36061"). For a utility that prices
+            supply by zone, the price is then that of the county's zone. Without
+            it, or for a county in no zone, it is the average of the zones.
 
     Returns:
         A :class:`SupplyPrice`. For a rate that is not in the list,
@@ -442,6 +514,15 @@ def find_supply_price(
     if supply_class not in prices:
         return SupplyPrice(delivery_only=True, supply_class=supply_class)
     per_kwh, per_kw, carried = prices[supply_class]
+    zone = None
+    if county is not None:
+        zone = tables.zone_of_county.get((state, utility, _county_fips(county)))
+        own = tables.zone_prices.get((state, utility, supply_class, zone))
+        found = own.prices_for(year) if own is not None else None
+        if found is None:
+            zone = None
+        else:
+            per_kwh, per_kw, carried = found
     charge = tables.charges_by_rate.get((state, label))
     return SupplyPrice(
         delivery_only=True,
@@ -450,4 +531,5 @@ def find_supply_price(
         usd_per_kw_month=per_kw,
         months_from_earlier_years=carried,
         extra_charge=charge.for_year(year) if charge is not None else None,
+        zone=zone,
     )

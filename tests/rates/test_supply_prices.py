@@ -443,6 +443,115 @@ class TestDelmarvaMarylandTransmission:
                 assert price.has_price and price.extra_charge is not None
 
 
+class TestZonePricesOnAUsersOwnTables:
+    @pytest.fixture
+    def zone_files(self, tmp_path):
+        """Utility 111 prices its medium class by zone; its small class has none."""
+        prices = _write(
+            tmp_path / "my_zone_prices.csv",
+            ["state", "eiaid", "supply_class", "zone", "year", "month",
+             "supply_usd_per_kwh", "supply_usd_per_kw_month"],
+            [["XX", 111, "medium", "City", y, m, usd, 9.0]
+             for y, usd in ((YEAR - 1, 0.11), (YEAR, 0.12))
+             for m in range(1, 13) if y < YEAR or m < 12],
+        )  # fmt: skip
+        counties = _write(
+            tmp_path / "my_zone_counties.csv",
+            ["state", "eiaid", "county_fips", "zone"],
+            [["XX", 111, "01003", "City"], ["XX", 111, "01005", "Hills"]],
+        )
+        return {"zone_prices_csv": prices, "zone_counties_csv": counties}
+
+    @pytest.fixture
+    def zoned(self, tmp_path, tables, zone_files):
+        return load_supply_tables(
+            tmp_path / "my_tariffs.csv", tmp_path / "my_prices.csv", **zone_files
+        )
+
+    @pytest.mark.parametrize("county", ["G0100030", "01003", "1003", 1003])
+    def test_county_in_a_zone_gets_the_zones_price(self, zoned, county):
+        args = ("XX", 111, "rate_medium", 40, YEAR)
+        price = find_supply_price(zoned, *args, county=county)
+        assert price.zone == "City"
+        # December has no price in the year: it takes the zone's own from before.
+        assert price.usd_per_kwh == [0.12] * 11 + [0.11]
+        assert price.months_from_earlier_years == 1
+        assert price.usd_per_kw_month == [9.0] * 12
+
+    @pytest.mark.parametrize(
+        ("label", "peak_kw", "county"),
+        [
+            ("rate_medium", 40, None),  # no county given
+            ("rate_medium", 40, "01009"),  # a county in no zone
+            ("rate_medium", 40, "01005"),  # a zone with no price
+            ("rate_small", 10, "01003"),  # a class with no price by zone
+        ],
+    )
+    def test_otherwise_the_class_price_stands(
+        self, tables, zoned, label, peak_kw, county
+    ):
+        args = ("XX", 111, label, peak_kw, YEAR)
+        price = find_supply_price(zoned, *args, county=county)
+        assert price == find_supply_price(tables, *args)
+        assert price.zone is None
+
+    def test_county_that_cannot_be_read_is_an_error(self, zoned):
+        with pytest.raises(ValueError, match="GISJOIN"):
+            find_supply_price(
+                zoned, "XX", 111, "rate_medium", 40, YEAR, county="Kings County"
+            )
+
+    def test_users_own_prices_get_no_zones_unless_given(self, tables):
+        assert tables.zone_prices == {}
+        assert tables.zone_of_county == {}
+
+    def test_one_zone_file_without_the_other_is_an_error(self, zone_files):
+        with pytest.raises(ValueError, match="both"):
+            load_supply_tables(zone_prices_csv=zone_files["zone_prices_csv"])
+
+
+class TestConEdisonZones:
+    """The medium class in July 2026: "SC-9 - General Large Low Tension [NYC]"."""
+
+    LABEL = "5cd1fb5c5457a3c52754e9d4"
+
+    @pytest.fixture(scope="class")
+    def shipped(self):
+        return load_supply_tables()
+
+    @pytest.mark.parametrize(
+        ("county", "zone", "per_kwh", "per_kw"),
+        [
+            ("G3600050", "New York City", 0.102842, 14.32),  # Bronx
+            ("G3600470", "New York City", 0.102842, 14.32),  # Kings
+            ("G3600610", "New York City", 0.102842, 14.32),  # New York
+            ("G3600810", "New York City", 0.102842, 14.32),  # Queens
+            ("G3600850", "New York City", 0.102842, 14.32),  # Richmond
+            ("G3601190", "Westchester", 0.102405, 5.23),
+            (None, None, 0.102551, 8.26),  # the average of the three NYISO zones
+        ],
+    )
+    def test_each_county_gets_its_zones_price(
+        self, shipped, county, zone, per_kwh, per_kw
+    ):
+        price = find_supply_price(
+            shipped, "NY", 4226, self.LABEL, 100, 2026, county=county
+        )
+        assert price.zone == zone
+        assert price.usd_per_kwh[6] == pytest.approx(per_kwh)
+        assert price.usd_per_kw_month[6] == pytest.approx(per_kw)
+
+    def test_zones_have_the_same_months_as_the_class(self, shipped):
+        for (state, utility, name, _), own in shipped.zone_prices.items():
+            both = shipped.classes[(state, utility, name)]
+            months = {y: set(m) for y, m in own.usd_per_kwh.items()}
+            assert months == {y: set(m) for y, m in both.usd_per_kwh.items()}
+        zones = {(s, u, zone) for s, u, _, zone in shipped.zone_prices}
+        assert zones == {
+            (s, u, zone) for (s, u, _), zone in shipped.zone_of_county.items()
+        }
+
+
 class TestTablesShippedWithBric:
     """Flags that go up when the shipped tables change in a way that needs a look."""
 
