@@ -13,6 +13,7 @@ times that month's price per kW, on the calendar months PySAM uses (hour 0 is
 January 1, 365 days).
 """
 
+import math
 from typing import List, Optional, Sequence, Tuple
 
 import numpy as np
@@ -25,7 +26,8 @@ def twelve_prices(prices: Optional[Sequence[float]], name: str) -> List[float]:
     """Return 12 monthly prices as floats; ``None`` means no charge (zeros).
 
     Raises:
-        ValueError: If ``prices`` is given and does not hold 12 values.
+        ValueError: If ``prices`` is given and does not hold 12 values, or if
+            one of them is not a finite number (NaN or infinity).
     """
     if prices is None:
         return [0.0] * 12
@@ -34,6 +36,11 @@ def twelve_prices(prices: Optional[Sequence[float]], name: str) -> List[float]:
         raise ValueError(
             f"{name} needs 12 monthly values (January to December), got {len(values)}"
         )
+    for month, value in enumerate(values, start=1):
+        if not math.isfinite(value):
+            raise ValueError(
+                f"{name} has a price that is not a number: {value} in month {month}"
+            )
     return values
 
 

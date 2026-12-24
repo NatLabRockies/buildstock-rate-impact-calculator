@@ -66,6 +66,14 @@ def test_supply_prices_must_have_12_months():
         monthly_supply_charges(np.full(8760, 10.0), [0.10] * 11)
 
 
+@pytest.mark.parametrize("key", ["supply_usd_per_kwh", "supply_usd_per_kw_month"])
+@pytest.mark.parametrize("bad", [float("nan"), float("inf"), float("-inf")])
+def test_supply_price_that_is_not_a_number_stops_the_run(key, bad):
+    """One such month would turn the whole annual bill into NaN or infinity."""
+    with pytest.raises(ValueError, match=f"{key} has a price .* in month 12"):
+        _bill([_record(**{key: [0.10] * 11 + [bad]})])
+
+
 # ── Through the bill calculator ──────────────────────────────────────────────
 
 
