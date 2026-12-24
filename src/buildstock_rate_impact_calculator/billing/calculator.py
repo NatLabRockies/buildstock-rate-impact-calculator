@@ -28,6 +28,7 @@ from buildstock_rate_impact_calculator.core.logger_config import (
     LogMessages,
 )
 from buildstock_rate_impact_calculator.billing.supply import (
+    check_extra_charge,
     monthly_supply_charges,
     twelve_prices,
 )
@@ -44,7 +45,8 @@ logger = logging.getLogger(__name__)
 
 # Optional keys of a load record that carry a supply price (see
 # ``UtilityBillCalculator.calculate_batch_bills``).
-_SUPPLY_KEYS = ("supply_usd_per_kwh", "supply_usd_per_kw_month")
+_SUPPLY_PRICE_KEYS = ("supply_usd_per_kwh", "supply_usd_per_kw_month")
+_SUPPLY_KEYS = (*_SUPPLY_PRICE_KEYS, "supply_extra_charge")
 
 
 class UtilityBillCalculator:
@@ -1111,12 +1113,14 @@ class UtilityBillCalculator:
         row["electricity_annual_supply_demand_charge"] = None
         if record["supply"] is None or row.get("error") is not None:
             return
-        usd_per_kwh, usd_per_kw_month = record["supply"]
+        usd_per_kwh, usd_per_kw_month, extra_charge = record["supply"]
         # The same clean-up of the load as the bill itself (NaN counts as 0).
         load, _ = validate_load_profile(
             np.array(record["load_array"]), expected_length=HOURS_PER_YEAR
         )
-        energy, demand = monthly_supply_charges(load, usd_per_kwh, usd_per_kw_month)
+        energy, demand = monthly_supply_charges(
+            load, usd_per_kwh, usd_per_kw_month, extra_charge
+        )
         monthly = ast.literal_eval(row["electricity_monthly_bills"])
         monthly = [m + e + d for m, e, d in zip(monthly, energy, demand)]
         annual_bill = row["electricity_annual_bill"] + sum(energy) + sum(demand)
@@ -1156,6 +1160,9 @@ class UtilityBillCalculator:
           * ``supply_usd_per_kwh``: 12 monthly prices in $/kWh.
           * ``supply_usd_per_kw_month``: 12 monthly prices in $/kW on each
             month's peak (optional; most supply prices have none).
+          * ``supply_extra_charge``: a further supply charge of the rate, on all
+            or part of each month's use (optional; few rates have one). A dict,
+            see :func:`~buildstock_rate_impact_calculator.billing.supply.check_extra_charge`.
 
         The price sits on the record, not on the rate, because buildings on
         one rate can fall in different supply price classes. For a record
@@ -1212,7 +1219,10 @@ class UtilityBillCalculator:
                 if any(rec.get(k) is not None for k in _SUPPLY_KEYS):
                     # Checked here so a wrong number of months stops the run
                     # before any bill is computed.
-                    supply = tuple(twelve_prices(rec.get(k), k) for k in _SUPPLY_KEYS)
+                    supply = (
+                        *(twelve_prices(rec.get(k), k) for k in _SUPPLY_PRICE_KEYS),
+                        check_extra_charge(rec.get("supply_extra_charge")),
+                    )
             else:
                 # Legacy tuple form
                 bldg_id, upgrade, load_array = rec

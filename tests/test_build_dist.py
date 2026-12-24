@@ -139,6 +139,7 @@ def test_wheel_contains_app_launcher_and_data(tmp_path: Path) -> None:
         "data/supply/supply_prices.csv",
         "data/supply/supply_class_schedules.csv",
         "data/supply/bundled_or_unknown_tariffs.csv",
+        "data/supply/supply_charges_by_rate.csv",
     ):
         assert pkg + rel in names
     assert "bric = buildstock_rate_impact_calculator.launcher:main" in entry_points

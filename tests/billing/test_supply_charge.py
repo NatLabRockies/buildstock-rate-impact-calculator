@@ -214,3 +214,79 @@ def test_supply_equals_raising_every_energy_price_by_the_supply_price():
     assert apart["electricity_annual_bill"] == pytest.approx(
         in_rate["electricity_annual_bill"], rel=1e-6
     )
+
+
+# ── An extra charge of the rate, on part of the use ──────────────────────────
+
+# Delmarva (Maryland), rate SGS-S, September 2026
+PART_OF_USE = {
+    "usd_per_kwh": [0.018205] * 12,
+    "first_kwh": 3500,
+    "usd_per_kw_month": [5.59105] * 12,
+    "above_kw": 20,
+}
+
+
+def _january(peak_kw: float, kwh: float) -> np.ndarray:
+    """A load with this peak and this many kWh in January, and nothing after."""
+    load = np.zeros(8760)
+    load[0] = peak_kw
+    load[1:744] = (kwh - peak_kw) / 743
+    return load
+
+
+def test_extra_charge_covers_only_the_part_inside_its_limits():
+    energy, demand = monthly_supply_charges(
+        _january(100, 36_500), extra_charge=PART_OF_USE
+    )
+    assert energy[0] == pytest.approx(3500 * 0.018205)  # $63.72, not $664
+    assert demand[0] == pytest.approx((100 - 20) * 5.59105)  # $447.28, not $559
+
+
+def test_small_month_pays_on_its_own_kwh_and_no_kw():
+    energy, demand = monthly_supply_charges(
+        _january(15, 2_000), extra_charge=PART_OF_USE
+    )
+    assert energy[0] == pytest.approx(2000 * 0.018205)
+    assert demand[0] == 0
+
+
+def test_extra_charge_without_limits_covers_all_of_the_use():
+    prices = {k: PART_OF_USE[k] for k in ("usd_per_kwh", "usd_per_kw_month")}
+    load = _january(100, 36_500)
+    extra = monthly_supply_charges(load, extra_charge=prices)
+    plain = monthly_supply_charges(load, *prices.values())
+    assert extra[0] == pytest.approx(plain[0])
+    assert extra[1] == pytest.approx(plain[1])
+
+
+def test_extra_charge_is_added_to_the_bill_and_the_supply_columns():
+    price = {"supply_usd_per_kwh": SUPPLY_USD_PER_KWH}
+    without = _bill([_record(**price)]).row(0, named=True)
+    extra = {"usd_per_kwh": [0.02] * 12, "first_kwh": 3500, "above_kw": 4}
+    extra["usd_per_kw_month"] = [5.0] * 12
+    row = _bill([_record(**price, supply_extra_charge=extra)]).row(0, named=True)
+    # A steady 10 kW is above 3,500 kWh in every month: 12 x 3,500 x $0.02 = $840,
+    # and 12 x (10 - 4) x $5 = $360.
+    assert row["electricity_annual_supply_energy_charge"] == pytest.approx(
+        SUPPLY_BY_HAND + 840
+    )
+    assert row["electricity_annual_supply_demand_charge"] == pytest.approx(360)
+    assert row["electricity_annual_bill"] == pytest.approx(
+        without["electricity_annual_bill"] + 1200
+    )
+    assert "supply_extra_charge" not in row
+
+
+@pytest.mark.parametrize(
+    "bad",
+    [
+        {"usd_per_kwh": [0.02] * 11},
+        {"usd_per_kwh": [0.02] * 12, "first_kwh": -1},
+        {"usd_per_kw_month": [5.0] * 12, "above_kw": float("nan")},
+        {"usd_per_kwh": [0.02] * 12, "first_kw": 20},  # not a key it knows
+    ],
+)
+def test_wrong_extra_charge_stops_the_run(bad):
+    with pytest.raises(ValueError, match="supply_extra_charge"):
+        _bill([_record(supply_extra_charge=bad)])

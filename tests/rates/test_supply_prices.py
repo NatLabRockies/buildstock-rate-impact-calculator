@@ -357,6 +357,92 @@ class TestStatusTableShippedWithBric:
         assert find_supply_status(shipped, state, label) == "bundled"
 
 
+class TestChargesByRateOnAUsersOwnTables:
+    HEADER = [
+        "state", "label", "year", "month",
+        "usd_per_kwh", "first_kwh", "usd_per_kw_month", "above_kw",
+    ]  # fmt: skip
+
+    @pytest.fixture
+    def with_charges(self, tmp_path, tables):
+        """The two files of the ``tables`` fixture, and a charge on one rate."""
+        rows = [
+            ["XX", "rate_small", year, month, 0.01 * k, 3500, 5.0 * k, 20]
+            for k, year in enumerate((YEAR - 1, YEAR), start=1)
+            for month in range(1, 13)
+            if year < YEAR or month < 10  # none yet for October to December
+        ]
+        charges = _write(tmp_path / "my_charges.csv", self.HEADER, rows)
+        return load_supply_tables(
+            tmp_path / "my_tariffs.csv", tmp_path / "my_prices.csv", charges_csv=charges
+        )
+
+    def test_only_its_own_rate_gets_the_charge(self, tables, with_charges):
+        args = ("XX", 111, "rate_small", 10, YEAR)
+        price = find_supply_price(with_charges, *args)
+        assert price.extra_charge["first_kwh"] == 3500
+        assert price.extra_charge["above_kw"] == 20
+        assert price.record_keys()["supply_extra_charge"] == price.extra_charge
+        # The class price itself does not change.
+        assert price.usd_per_kwh == find_supply_price(tables, *args).usd_per_kwh
+        other = find_supply_price(with_charges, "XX", 111, "rate_medium", 40, YEAR)
+        assert other.extra_charge is None
+        assert "supply_extra_charge" not in other.record_keys()
+
+    def test_month_without_a_charge_takes_the_latest_earlier_year(self, with_charges):
+        price = find_supply_price(with_charges, "XX", 111, "rate_small", 10, YEAR)
+        assert price.extra_charge["usd_per_kwh"] == [0.02] * 9 + [0.01] * 3
+        assert price.extra_charge["usd_per_kw_month"] == [10.0] * 9 + [5.0] * 3
+
+    def test_users_own_prices_get_no_charges_unless_given(self, tables):
+        assert tables.charges_by_rate == {}
+
+    def test_two_limits_for_one_rate_are_an_error(self, tmp_path):
+        rows = [["XX", "rate", YEAR, m, 0.01, 3000 + m, "", ""] for m in (1, 2)]
+        bad = _write(tmp_path / "bad.csv", self.HEADER, rows)
+        with pytest.raises(ValueError, match="more than one"):
+            load_supply_tables(charges_csv=bad)
+
+
+class TestDelmarvaMarylandTransmission:
+    """September 2026 prices of P.S.C. Md. No. 12, leaves 47, 47b, 50 and 51."""
+
+    @pytest.fixture(scope="class")
+    def shipped(self):
+        return load_supply_tables()
+
+    @pytest.mark.parametrize(
+        ("label", "per_kwh", "first_kwh", "per_kw", "above_kw"),
+        [
+            ("5d3f522a5457a3dc0edc8c3d", 0.018205, 3500, 5.59105, 20),  # SGS-S, Type I
+            ("5d3f55225457a3d71ddc8c3e", 0.018205, 3500, 5.59105, 20),  # SGS-S, Type II
+            ("5d3f583a5457a3f84fdc8c3e", 0, None, 4.834258, None),  # LGS-S
+            ("5d3f5e785457a3dc0edc8c3e", 0, None, 5.015114, None),  # GS-P
+            ("559c0d855457a3b563271883", 0.009334, None, 0, None),  # TN
+        ],
+    )
+    def test_each_rate_has_the_charge_of_its_own_page(
+        self, shipped, label, per_kwh, first_kwh, per_kw, above_kw
+    ):
+        extra = find_supply_price(shipped, "MD", 5027, label, 100, 2026).extra_charge
+        assert extra["usd_per_kwh"][8] == pytest.approx(per_kwh)
+        assert extra["usd_per_kw_month"][8] == pytest.approx(per_kw)
+        assert (extra["first_kwh"], extra["above_kw"]) == (first_kwh, above_kw)
+
+    def test_all_its_delivery_only_rates_have_a_charge_in_every_priced_year(
+        self, shipped
+    ):
+        delmarva = {
+            (state, label) for state, label in shipped.charges_by_rate if state == "MD"
+        }
+        assert delmarva == set(shipped.charges_by_rate)
+        assert delmarva <= shipped.delivery_only.keys()
+        for state, label in delmarva:
+            for year in range(2018, 2028):
+                price = find_supply_price(shipped, state, 5027, label, 100, year)
+                assert price.has_price and price.extra_charge is not None
+
+
 class TestTablesShippedWithBric:
     """Flags that go up when the shipped tables change in a way that needs a look."""
 
