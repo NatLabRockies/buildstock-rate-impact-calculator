@@ -3,7 +3,6 @@ CT,4176,5d5eb7355457a3b821f1ab37,small,size_in_name,price,Rate 27- Small Time-of
 CT,4176,5d5ebdf15457a3b020f1ab36,small,size_in_name,price,Rate 30 - Small General Electric Service
 CT,4176,5d5ec38c5457a34920f1ab35,small,kw_window,price,Rate 35 Intermediate General Electric Service
 CT,4176,5d5ec5375457a3a81df1ab38,small,kw_window,price,Rate 37 Intermediate Time-of-Day General Electric Service
-CT,4176,5d5ecf5c5457a3a755f1ab36,large,kw_window,supply_test,Rate 55 - Intermediate Time-Of-Day Electric Service Manufacturers 500 to 1000kW
 CT,4176,5d5ed73d5457a34920f1ab36,small,default_smallest,price,Rate 56 Intermediate Time-Of-Day Electric Service Non-Manufacturers
 CT,19497,5d23593f5457a30e7adc131d,small,single_class,price,General Service with Demand
 CT,19497,5d235bbf5457a35b7fdc131d,small,single_class,price,General Service Time-of-Use without Demand
@@ -14,7 +13,6 @@ DC,15270,5d77fcff5457a3df2e7db2ec,large,rate_schedule,price_over_text,General Se
 DC,15270,5d7804df5457a3ca2d7db2ea,small,default_smallest,price_over_text,General Service Primary Service - Schedule GS3A
 DC,15270,5d78096f5457a346607db2ec,large,rate_schedule,price,Time Metered General Service - Low Voltage Service - Schedule GTLV
 DC,15270,5d780f015457a346607db2ed,small,default_smallest,price,Time Metered General Service - Primary Service - Schedule GT3A
-DE,5027,5a8330175457a3ef3c914215,medium,size_in_name,supply_test,Medium General Off Peak Service - Secondary
 DE,5027,5d4aedb75457a3af38ddb2db,small,size_in_name,price,Small General Service - Secondary Non-Demand
 DE,5027,5d4af10e5457a3a340ddb2db,medium,size_in_name,price,Medium General Service - Secondary
 DE,5027,5d4afa645457a3043eddb2dc,large,size_in_name,price,Large General Service - Secondary (Unbundled)
@@ -131,7 +129,6 @@ NJ,963,60ca2afc5457a3a966f53d23,large,hourly_service_in_name,price,MGS Primary -
 NJ,963,60ca2b5c5457a38226f53d22,small,default_smallest,price,MGS Primary Three Phase (Delivery Service)
 NJ,963,60ca2b935457a3de30f53d23,small,default_smallest,price,MGS Primary Single Phase (Delivery Service)
 NJ,963,60cb5f775457a37f33f53d23,large,hourly_service_in_name,price,MGS Primary FP Single Phase-BGS-CIEP
-NJ,963,60cb6add5457a32424f53d23,small,size_in_name,supply_test,AGS Secondary- BGS-RSCP
 NJ,963,60cb6c3d5457a32c67f53d22,large,hourly_service_in_name,price,AGS Secondary- BGS-CIEP
 NJ,963,60cb6c7f5457a32424f53d24,small,size_in_name,price,AGS Secondary (Delivery Service)
 NJ,9726,5d5c482c5457a33233f1ab35,small,size_in_name,supply_test,General Service Secondary (Single Phase)
@@ -206,9 +203,7 @@ NY,14154,5bd7454b5457a37b5d287d4a,medium,override,price,SC3 General Primary Serv
 NY,14154,5bd7494a5457a36838287d4a,small,rate_schedule_voltage,price,SC2 Commercial Secondary Demand Billed Service - Delivery
 NY,14154,5bd74e675457a39c3f287d4b,medium,rate_schedule_voltage,price_over_text,SC2 Commercial Primary Demand Billed Service - Delivery
 NY,16183,5d8e4c125457a37f0a1dcd3e,small,size_in_name,price,SERVICE CLASSIFICATION NO. 2 GENERAL SERVICE - SMALL-USE RSS - ESCO
-NY,16183,5d8e4c485457a3092c1dcd3f,small,size_in_name,price,SERVICE CLASSIFICATION NO. 2 GENERAL SERVICE - SMALL-USE RSS (Non-Retail Access Rate Choice)
 NY,16183,5d8e4ca45457a3820a1dcd3e,medium,kw_window,price,SERVICE CLASSIFICATION NO. 3 GENERAL SERVICE - 100 KILOWATTS MINIMUM RSS
-NY,16183,5d8e4d165457a3d5431dcd3e,medium,kw_window,supply_test,SERVICE CLASSIFICATION NO. 3 GENERAL SERVICE - 100 KILOWATTS MINIMUM RSS (Non-Retail Access Rate Choice)
 OH,3542,5d8297d75457a3db05d27e60,medium,rate_schedule,price,Rate DS - SERVICE AT SECONDARY DISTRIBUTION VOLTAGE - Single Phase
 OH,3542,5d8299585457a3f10fd27e60,medium,rate_schedule,price,Rate DS - SERVICE AT SECONDARY DISTRIBUTION VOLTAGE - Three Phase
 OH,3542,5d82a1c35457a3cd0bd27e5e,small,rate_schedule,price,Rate DM - Secondary Distribution small - Three Phase
