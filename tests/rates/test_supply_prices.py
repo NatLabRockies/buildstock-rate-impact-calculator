@@ -267,6 +267,7 @@ class TestTablesShippedWithBric:
 
     def test_listed_rates_without_a_price_are_the_known_ones(self, shipped, listed):
         # Con Edison's SC-9 time-of-day rates take hourly supply; no price is in the table.
+        # Cleveland's price starts in 2025 and Cherryland's in 2026, after YEAR.
         missing = sorted(
             r["name"]
             for r in listed
@@ -278,8 +279,12 @@ class TestTablesShippedWithBric:
             )
         )
         assert missing == [
+            "Large Commercial",  # Cleveland
             "SC-9 - General Large TOD Service [NYC]",
             "SC-9 - General Large TOD Service [Westchester]",
+            "SCHEDULE LCI - Large Commercial and Industrial Service - Delivery Service Tariff",
+            "SCHEDULE PSDS - PRIMARY SERVICE RATE - Delivery Service Rate",
+            "Small Commercial Rate Schedule",  # Cleveland
         ]
 
     def test_con_edison_late_months_come_from_the_year_before(self, shipped):
@@ -376,3 +381,51 @@ class TestTablesShippedWithBric:
         )  # fmt: skip
         assert small.supply_class == "small"
         assert small.usd_per_kwh[0] == pytest.approx(0.086296)
+
+    def test_consumers_energy_example(self, shipped):
+        # Consumers Energy, MI: its classes have no size limits, so the rate decides the
+        # class and the building's size does not move it.
+        gs, gsd = "5d1102695457a33848de8450", "5d1124c85457a33848de8451"
+        for peak_kw in (3, 40, 900):
+            small = find_supply_price(shipped, "MI", 4254, gs, peak_kw, YEAR)
+            medium = find_supply_price(shipped, "MI", 4254, gsd, peak_kw, YEAR)
+            assert (small.supply_class, medium.supply_class) == ("small", "medium")
+        assert small.usd_per_kwh[0] == pytest.approx(0.098699)  # January
+        assert small.usd_per_kwh[6] == pytest.approx(0.110489)  # July
+        assert small.usd_per_kw_month == [0.0] * 12
+        assert medium.usd_per_kwh[6] == pytest.approx(0.041837)
+        assert medium.usd_per_kw_month[0] == pytest.approx(17.73)
+        assert medium.usd_per_kw_month[6] == pytest.approx(27.60)
+        # The time-of-use rate GSTU takes the price of Rate GS.
+        gstu = find_supply_price(
+            shipped, "MI", 4254, "5d1121745457a35f68de8450", 40, YEAR
+        )
+        assert gstu.usd_per_kwh == small.usd_per_kwh
+
+    @pytest.mark.parametrize(
+        ("state", "utility", "labels", "first_year", "per_kwh", "per_kw"),
+        [
+            # Cleveland Public Power: Small Commercial and Large Commercial
+            (
+                "OH", 3762, ["5b7c4a505457a396290a2ad1", "5b7c4ac85457a3ef050a2ad2"],
+                2025, 0.123474, 0.0,
+            ),
+            # Cherryland (MI): LCI, and PSDS, which takes the price of LCI
+            (
+                "MI", 3436, ["539f72d3ec4f024411ecf5b9", "539fbdedec4f024c27d880f9"],
+                2026, 0.06026, 12.35,
+            ),
+        ],
+    )  # fmt: skip
+    def test_cleveland_and_cherryland_have_a_price_from_their_first_year(
+        self, shipped, state, utility, labels, first_year, per_kwh, per_kw
+    ):
+        for label in labels:
+            for peak_kw in (10, 100, 900):
+                rate = (shipped, state, utility, label, peak_kw)
+                price = find_supply_price(*rate, 2026)
+                assert price.usd_per_kwh == pytest.approx([per_kwh] * 12)
+                assert price.usd_per_kw_month == pytest.approx([per_kw] * 12)
+                # Before that the bill is flagged, not billed at a later price.
+                assert find_supply_price(*rate, first_year - 1).missing_price
+                assert not find_supply_price(*rate, first_year).missing_price

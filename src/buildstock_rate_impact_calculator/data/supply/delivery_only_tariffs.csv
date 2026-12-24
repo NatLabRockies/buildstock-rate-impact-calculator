@@ -110,6 +110,12 @@ ME,3266,5cd4a2385457a3250a54e9d7,medium,size_in_name,price,MGS-P-TOU Medium Gene
 ME,3266,5cd4a32b5457a3183a54e9da,large,size_in_name,price,LGS-S-TOU Large General Service Secondary Time of Use
 ME,3266,5cd4a72b5457a3ef4054e9de,medium,size_in_name,price,IGS-S-TOU Intermediate General Service Secondary Time of Use
 ME,3266,5cd4a7c35457a3183a54e9db,small,default_smallest,price,IGS-P-TOU General Service Primary Time of Use
+MI,3436,539f72d3ec4f024411ecf5b9,all,single_class,by_hand,SCHEDULE LCI - Large Commercial and Industrial Service - Delivery Service Tariff
+MI,3436,539fbdedec4f024c27d880f9,all,single_class,by_hand,SCHEDULE PSDS - PRIMARY SERVICE RATE - Delivery Service Rate
+MI,4254,5d1102695457a33848de8450,small,rate_schedule,by_hand,General Service - Secondary (Rate GS)
+MI,4254,5d1121745457a35f68de8450,small,rate_schedule,by_hand,General Service Secondary Time of Use (GSTU)
+MI,4254,5d1124c85457a33848de8451,medium,rate_schedule,by_hand,General Demand Service - Secondary (Rate GSD)
+MI,4254,5d112bae5457a3493dde8451,large,rate_schedule,by_hand,"General Service - Primary, CVL 3 (Rate GP)"
 NH,15472,5d4458235457a3694adc8c3b,small,default_smallest,price,General Service Single-Phase
 NH,15472,5d4459ac5457a36e4fdc8c3b,small,default_smallest,price,General Service Three Phase
 NH,15472,5d4469015457a3b94cdc8c3f,small,default_smallest,price,General Time-of-Day Service Single Phase
@@ -206,6 +212,8 @@ OH,3542,5d82a1c35457a3cd0bd27e5e,small,rate_schedule,price,Rate DM - Secondary D
 OH,3542,5d82a3755457a3a66bd27e60,large,rate_schedule,price,Rate DP - Service at Primary Distribution Voltage
 OH,3755,5d80fd865457a3e871d27e5f,small,rate_schedule,price_over_text,GS (General Service-Secondary)
 OH,3755,5d8100085457a35f1bd27e5e,small,rate_schedule,price_over_text,"GS-TOD (General Service-Secondary, Time of Day)"
+OH,3762,5b7c4a505457a396290a2ad1,all,single_class,by_hand,Small Commercial Rate Schedule
+OH,3762,5b7c4ac85457a3ef050a2ad2,all,single_class,by_hand,Large Commercial
 OH,4922,5d7953885457a3c8447db2ea,all,default_smallest,price_over_text,Secondary Single Phase Service
 OH,4922,5d7956535457a321787db2ea,all,default_smallest,price_over_text,Secondary Three Phase Service
 OH,14006,5964ee0a5457a34b4a4c9f92,small,rate_schedule,price_over_text,Secondary General Service (GS-1)
