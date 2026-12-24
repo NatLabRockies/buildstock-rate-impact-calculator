@@ -10,6 +10,7 @@ import numpy as np
 import datetime
 import logging
 from concurrent.futures import ThreadPoolExecutor, as_completed
+import ast
 import copy
 import threading
 import polars as pl
@@ -26,6 +27,10 @@ from buildstock_rate_impact_calculator.core.logger_config import (
     setup_logging,
     LogMessages,
 )
+from buildstock_rate_impact_calculator.billing.supply import (
+    monthly_supply_charges,
+    twelve_prices,
+)
 from buildstock_rate_impact_calculator.billing.load_profile_utils import (
     validate_load_profile,
     HOURS_PER_YEAR,
@@ -35,6 +40,11 @@ from buildstock_rate_impact_calculator.billing.load_profile_utils import (
 load_dotenv()
 
 logger = logging.getLogger(__name__)
+
+
+# Optional keys of a load record that carry a supply price (see
+# ``UtilityBillCalculator.calculate_batch_bills``).
+_SUPPLY_KEYS = ("supply_usd_per_kwh", "supply_usd_per_kw_month")
 
 
 class UtilityBillCalculator:
@@ -1088,6 +1098,37 @@ class UtilityBillCalculator:
             row.update(per_row_meta)
             return row
 
+    @staticmethod
+    def _add_supply_charge(row: Dict[str, Any], record: Dict[str, Any]) -> None:
+        """Add a record's supply charge to its bill row, in place.
+
+        The row's totals (annual bill, monthly bills, average rate) then cover
+        delivery plus supply, and the two supply columns hold the supply part.
+        A record with no supply price, or a row whose bill failed, gets the
+        two supply columns as ``None`` and is otherwise left as it is.
+        """
+        row["electricity_annual_supply_energy_charge"] = None
+        row["electricity_annual_supply_demand_charge"] = None
+        if record["supply"] is None or row.get("error") is not None:
+            return
+        usd_per_kwh, usd_per_kw_month = record["supply"]
+        # The same clean-up of the load as the bill itself (NaN counts as 0).
+        load, _ = validate_load_profile(
+            np.array(record["load_array"]), expected_length=HOURS_PER_YEAR
+        )
+        energy, demand = monthly_supply_charges(load, usd_per_kwh, usd_per_kw_month)
+        monthly = ast.literal_eval(row["electricity_monthly_bills"])
+        monthly = [m + e + d for m, e, d in zip(monthly, energy, demand)]
+        annual_bill = row["electricity_annual_bill"] + sum(energy) + sum(demand)
+        annual_kwh = row["electricity_annual_energy_kwh"]
+        row["electricity_annual_bill"] = annual_bill
+        row["electricity_monthly_bills"] = str(monthly)
+        row["electricity_average_rate_ct_kwh"] = (
+            annual_bill / annual_kwh * 100 if annual_kwh > 0 else 0.0
+        )
+        row["electricity_annual_supply_energy_charge"] = sum(energy)
+        row["electricity_annual_supply_demand_charge"] = sum(demand)
+
     def calculate_batch_bills(
         self,
         load_records: List[Any],
@@ -1107,6 +1148,27 @@ class UtilityBillCalculator:
         The calculator passes ``load_array`` to PySAM **as-is** — any per-row
         load scaling (e.g. by ComStock ``weight``) is the caller's
         responsibility, applied before the record is constructed.
+
+        Supply charge (optional, dict records only). A rate that covers
+        delivery only leaves out the cost of the electricity itself. A record
+        may carry that supply price, and the charge is added to its bill:
+
+          * ``supply_usd_per_kwh``: 12 monthly prices in $/kWh.
+          * ``supply_usd_per_kw_month``: 12 monthly prices in $/kW on each
+            month's peak (optional; most supply prices have none).
+
+        The price sits on the record, not on the rate, because buildings on
+        one rate can fall in different supply price classes. For a record
+        with a supply price, ``electricity_annual_bill``,
+        ``electricity_monthly_bills`` and ``electricity_average_rate_ct_kwh``
+        include supply. The supply part is also reported on its own, in
+        ``electricity_annual_supply_energy_charge`` and
+        ``electricity_annual_supply_demand_charge``; the other charge columns
+        keep the rate's own charges, so the fixed, energy, demand and minimum
+        charges plus the two supply charges add up to the annual bill, as the
+        first four do without supply. These two columns are present only when
+        at least one record carries a supply price, so a run without supply
+        returns exactly the columns it did before.
 
         Args:
             load_records: Records as described above.
@@ -1144,12 +1206,18 @@ class UtilityBillCalculator:
                 extras = {
                     k: v
                     for k, v in rec.items()
-                    if k not in ("bldg_id", "upgrade", "load_array")
+                    if k not in ("bldg_id", "upgrade", "load_array", *_SUPPLY_KEYS)
                 }
+                supply = None
+                if any(rec.get(k) is not None for k in _SUPPLY_KEYS):
+                    # Checked here so a wrong number of months stops the run
+                    # before any bill is computed.
+                    supply = tuple(twelve_prices(rec.get(k), k) for k in _SUPPLY_KEYS)
             else:
                 # Legacy tuple form
                 bldg_id, upgrade, load_array = rec
                 extras = {}
+                supply = None
             meta_keys.update(extras.keys())
             normalized_records.append(
                 {
@@ -1157,8 +1225,10 @@ class UtilityBillCalculator:
                     "upgrade": upgrade,
                     "load_array": load_array,
                     "extras": extras,
+                    "supply": supply,
                 }
             )
+        any_supply = any(rec["supply"] is not None for rec in normalized_records)
 
         rows: list[dict] = []
 
@@ -1171,11 +1241,13 @@ class UtilityBillCalculator:
                     rec["load_array"],
                     pysam_params,
                     **rec["extras"],
-                ): (rec["bldg_id"], rec["upgrade"])
+                ): rec
                 for rec in normalized_records
             }
             for future in as_completed(futures):
                 row = future.result()
+                if any_supply:
+                    self._add_supply_charge(row, futures[future])
                 # Ensure every row has every meta key (None where unspecified)
                 for k in meta_keys:
                     row.setdefault(k, None)
@@ -1206,4 +1278,15 @@ class UtilityBillCalculator:
             }
             return pl.DataFrame(schema=schema)
 
+        if any_supply:
+            # Rows without a supply price hold None in the two supply columns.
+            # Name the type, so a run that starts with many such rows is not
+            # read as a column of nulls.
+            return pl.DataFrame(
+                rows,
+                schema_overrides={
+                    "electricity_annual_supply_energy_charge": pl.Float64,
+                    "electricity_annual_supply_demand_charge": pl.Float64,
+                },
+            )
         return pl.DataFrame(rows)
