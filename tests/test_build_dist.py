@@ -135,6 +135,8 @@ def test_wheel_contains_app_launcher_and_data(tmp_path: Path) -> None:
         "data/us_states.geojson",
         "data/eia_to_county.csv",
         "data/utility_companies.csv",
+        "data/supply/delivery_only_tariffs.csv",
+        "data/supply/supply_prices.csv",
     ):
         assert pkg + rel in names
     assert "bric = buildstock_rate_impact_calculator.launcher:main" in entry_points
