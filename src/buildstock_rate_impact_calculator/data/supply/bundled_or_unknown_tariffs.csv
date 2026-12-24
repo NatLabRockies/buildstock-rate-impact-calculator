@@ -1,0 +1,104 @@
+state,eiaid,label,supply_status,status_evidence,name
+CA,17609,59c05bc05457a30837bbb27f,bundled,by_hand,"TOU-GS-2, Option D"
+CT,2089,539f724eec4f024411ecefcf,bundled,eia_no_delivery_only_sales,Large General Service (GET Exempt) (Rate: Electric Rate No. 059)
+CT,2089,539fc908ec4f024d2f53ecf4,bundled,eia_no_delivery_only_sales,Large General Service (Rate: Electric Rate No. 5)
+CT,4176,5d5ecf5c5457a3a755f1ab36,bundled,by_hand,Rate 55 - Intermediate Time-Of-Day Electric Service Manufacturers 500 to 1000kW
+CT,4176,5d5ed5645457a3b824f1ab35,bundled,text_in_band,Rate 56 Intermediate Time-Of-Day Electric Service Non-Manufacturers up to 500kW
+CT,4176,5d5ed6465457a3a755f1ab37,bundled,text_in_band,Rate 56 Intermediate Time-Of-Day Electric Service Non-Manufacturers 500 to 1000kW
+CT,19497,5d2353485457a30d7adc131e,bundled,supply_test,General Service without Demand
+DE,5027,5a8330175457a3ef3c914215,bundled,by_hand,Medium General Off Peak Service - Secondary
+DE,5027,5d4af9305457a3473eddb2dc,bundled,sibling,Large General Service - Secondary
+IL,4110,5df40f8e5457a3a17e3fb276,bundled,price,ME- BES (Secondary)
+IL,4110,5df7e6195457a31a1912db65,bundled,price,ME- BES (Secondary)- Non Standard
+IL,4110,60e755ea5457a31c1b8b4567,bundled,price,BES - Watt-Hour Delivery Class
+IL,4110,60e771195457a3fc068b4568,bundled,price,BES-Small Load Delivery Class (Secondary)
+IL,4110,60e7740c5457a3ef668b456a,bundled,price,BES-Small Load Delivery Class (Primary)
+IL,4110,60e7855c5457a308138b4568,bundled,price,BES-Medium Load Delivery Class (Secondary)
+IL,4110,60e854825457a32c758b4569,bundled,price,BES-Medium Load Delivery Class (Primary)
+IL,4110,60e855545457a385538b4568,bundled,price,BES-Large Load Delivery Class (Secondary)
+IL,4110,60e85ae25457a3bc578b4567,bundled,price,BES-Very Large Load Delivery Class (Secondary)
+IL,56697,5cdaeb0b5457a35c2640c5d2,bundled,price,DS-2 Small General Service (Over 600 Volt) - Zone 1 - All other electric service accounts
+MA,11804,5e7bc2bc5457a33d3c7d5621,bundled,price,DEVENS MASSACHUSETTS E25
+MD,1167,5d546cd95457a34d4435a087,bundled,price,Schedule GS General Service Small
+MD,1167,5d5471e85457a3eb4635a088,bundled,price,Schedule GL General Service Large - Primary Voltage
+MD,1167,5de98da65457a3da076a077d,bundled,by_hand,Schedule G - POLR Type I -SOS
+MD,1167,5deb3c695457a3a3636a077d,bundled,by_hand,Schedule G - POLR Type II -SOS
+MD,5027,559c01975457a3a963271885,bundled,price,"SMALL GENERAL SERVICE - SECONDARY SERVICE ""SGS-S"", Off-Peak Service"
+MD,15263,5bb4fe415457a35a2168a12a,bundled,price,Schedule C Type I General and Commercial Service
+MD,15263,5bb5000a5457a3505a68a129,bundled,price,Schedule C Type II General and Commercial Service
+MD,15270,5bad2f925457a3774cc4a515,bundled,price,"Time Metered Medium General, Standard Offer Service - Low Voltage- Type II (Schedule MGT LV II)"
+ME,3266,5cd49d535457a3c83d54e9da,bundled,price,MGS-S Medium General Service Secondary Single Phase
+ME,3266,5cd4a6db5457a3243b54e9d9,bundled,price,IGS-S-TOU Intermediate General Service Secondary Time of Use Bundled Standard Offer
+MI,3436,539fb846ec4f024bc1dc151d,bundled,by_hand,Schedule C - General Service - Three Phase
+MI,5109,5b86cbcb5457a3311b8b4568,bundled,by_hand,Geothermal Time of Day Rate Full Service Commercial
+MI,5109,5b9030a55457a38a68fe082e,bundled,by_hand,Secondary Educational Institution D3.2 (Full Service)
+MI,5109,5d95018e5457a3912e61b9f1,bundled,by_hand,General Service D3 (Full Service)
+MI,5109,5d9502ee5457a3912e61b9f2,bundled,by_hand,Large General Service Rate D4 (Full Service)
+MI,20847,5bbcdb025457a30c42135b4d,bundled,by_hand,Small Secondary Service Time-Of-Use (Cg5-Single Phase)
+MI,20847,5bbcdc045457a39930135b50,bundled,by_hand,Small Secondary Service Time-Of-Use (Cg5-Three Phase)
+NH,15472,5d4469fd5457a3df1bdc8c3c,bundled,supply_test,General Time-of-Day Service Three Phase
+NJ,963,60c91fbd5457a3a03df53d22,bundled,price,MGS Secondary- Three Phase - BGS-RSCP
+NJ,963,60ca2a385457a32424f53d22,bundled,price,MGS Secondary -Single Phase - BGS-RSCP
+NJ,963,60ca2abd5457a37f33f53d22,bundled,price,MGS Primary - Three Phase - BGS-RSCP
+NJ,963,60cb5f3e5457a3656ff53d23,bundled,price,MGS Primary-Single Phase-BGS-RSCP
+NJ,963,60cb6add5457a32424f53d23,bundled,by_hand,AGS Secondary- BGS-RSCP
+NY,3249,5bb6499d5457a3440f68a12a,bundled,sibling,S.C. No. 6 Residential Time-of-Use (initiated before 12/1/17)
+NY,3249,5d4071605457a3c26adc8c3c,bundled,sibling,S.C. No. 2 - General Service Non-Demand
+NY,3249,5d4073d25457a3d164dc8c3e,bundled,sibling,S.C. No. 2 - General Service Secondary
+NY,3249,5d4075745457a3056adc8c3b,bundled,sibling,S.C. No. 2 - General Service Primary
+NY,3249,5d407a355457a3df46dc8c3c,bundled,sibling,S.C. No. 6 Residential Time-of-Use (initiated after 12/1/17)
+NY,4226,5834ad535457a3693337b3a1,unknown,no_eia_reference,SC-9 Rate III - General Large Voluntary TOD Service [NYC]
+NY,4226,5cd1ec805457a3192454e9d1,unknown,no_eia_reference,SC-8 - Multiple Dwellings Redistribution Low Tension Service [NYC]
+NY,4226,5cd1edf85457a3b21b54e9d4,unknown,no_eia_reference,SC-8 - Multiple Dwellings Redistribution Low Tension Service [Westchester]
+NY,4226,5cd1ef945457a3c52754e9d2,unknown,no_eia_reference,SC-8 - Multiple Dwellings Redistribution High Tension Service [NYC]
+NY,4226,5cd1f0c25457a3124a54e9d3,unknown,no_eia_reference,SC-8 - Multiple Dwellings Redistribution High Tension Service [Westchester]
+NY,4226,5cd1f2ce5457a3a52a54e9d7,unknown,no_eia_reference,SC 8 - Multiple Dwellings Redistribution TOD Service [NYC]
+NY,4226,5cd1f4fd5457a3124a54e9d4,unknown,no_eia_reference,SC 8 - Multiple Dwellings Redistribution TOD Service [Westchester]
+NY,4226,5cd1f6505457a3f73d54e9d1,unknown,no_eia_reference,SC-8 - Multiple Dwellings Redistribution Voluntary TOD Service [NYC]
+NY,4226,5cd1f73a5457a3412d54e9d4,unknown,no_eia_reference,SC-8 - Multiple Dwellings Redistribution Voluntary TOD Service [Westchester]
+NY,9645,5948001d5457a3102675d08a,bundled,eia_no_delivery_only_sales,Commercial Electric (small) Energy Meter
+NY,9645,5948006a5457a3953f75d08b,bundled,eia_no_delivery_only_sales,Commercial Electric with Demand Meter
+NY,13511,5769adce5457a3ee06d4b920,bundled,by_hand,WEST - SERVICE CLASSIFICATION NO. 2H - General Service with Demand NSS - High Load Factor Service
+NY,13511,5769add05457a3f867d4b923,bundled,price,LOWER HUDSON VALLEY - SERVICE CLASSIFICATION NO. 2H - General Service with Demand NSS - High Load Factor Service
+NY,13511,5769add25457a3ee06d4b921,bundled,by_hand,EAST - SERVICE CLASSIFICATION NO. 2H - General Service with Demand NSS - High Load Factor Service
+NY,13511,5994ea755457a39e38e27214,bundled,price,SC-7-2
+NY,13511,5994ec905457a34264e27213,bundled,price,SC-9
+NY,13511,5994ef4b5457a3dd28e27218,bundled,price,SC-7-1
+NY,13511,5d309ad95457a3aa1ebef21a,bundled,price,EAST - SERVICE CLASSIFICATION NO. 2 - General Service with Demand NSS
+NY,13511,5d309b7b5457a3666abef217,bundled,price,WEST - SERVICE CLASSIFICATION NO. 2 - NYSEG 12002 - Non-Residential Demand
+NY,13511,5d309c085457a31167bef218,bundled,price,LOWER HUDSON VALLEY - SERVICE CLASSIFICATION NO. 2 - NYSEG 12002 - Non-Residential Demand
+NY,13511,5d30a6425457a3656abef218,bundled,price,EAST - SERVICE CLASSIFICATION NO. 6 General Service NSS
+NY,13511,5d30a8ee5457a3a052bef218,bundled,price,WEST - SERVICE CLASSIFICATION NO. 6 General Service NSS
+NY,13511,5d30a9e65457a3fe69bef217,bundled,price,LOWER HUDSON VALLEY - SERVICE CLASSIFICATION NO. 6 General Service NSS
+NY,13511,5d30d2ef5457a3656abef21b,bundled,price,EAST - SERVICE CLASSIFICATION NO. 9 General Service - Day Night Service NSS (Non-Retail)
+NY,13511,5d30d4105457a3fe69bef21b,bundled,price,WEST - SERVICE CLASSIFICATION NO. 9 General Service - Day Night Service NSS (Non-Retail)
+NY,13511,5d30d4855457a31167bef21c,bundled,price,LOWER HUDSON VALLEY - SERVICE CLASSIFICATION NO. 9 General Service - Day Night Service NSS (Non-Retail)
+NY,14154,559402b75457a3a634ce826c,bundled,sibling,SC9 General Commercial Service over 1000kW primary service - bundled
+NY,14154,55940ab85457a3be34ce826e,bundled,sibling,SC9 General Commercial Service over 1000kW substation service- Bundled
+NY,14154,5bce125a5457a3e33f3037ac,bundled,sibling,SC2 Commercial Primary Demand Billed Service - Bundled
+NY,14154,5bce14cc5457a31e1e3037ab,bundled,sibling,SC2 Commercial Secondary Demand Billed Service - Bundled
+NY,14154,5bce2a8d5457a3e8153037ad,bundled,sibling,SC3 General Primary Service - Bundled
+NY,14154,5bce39315457a379553037ab,bundled,sibling,SC9 General Commercial Service over 1000kW Primary service - Bundled
+NY,14154,5bce49635457a3d4123037ae,bundled,sibling,SC20 General Secondary Optional Time-of-Use Service - Bundled
+NY,14154,5bce53f85457a3e33f3037af,bundled,sibling,SC21 General Primary Optional Time-of-use Service - bundled
+NY,14154,5bd0a6505457a38a1b3037ab,bundled,sibling,SC22 Large Commercial Service over 1000kW Primary - Bundled
+NY,14154,5bd0e6a55457a371253037ab,bundled,sibling,SC22 Large Commercial Service over 1000kW Primary
+NY,16183,5d8e4c485457a3092c1dcd3f,bundled,by_hand,SERVICE CLASSIFICATION NO. 2 GENERAL SERVICE - SMALL-USE RSS (Non-Retail Access Rate Choice)
+NY,16183,5d8e4d165457a3d5431dcd3e,bundled,by_hand,SERVICE CLASSIFICATION NO. 3 GENERAL SERVICE - 100 KILOWATTS MINIMUM RSS (Non-Retail Access Rate Choice)
+OH,18085,539fb762ec4f024bc1dc0b77,bundled,eia_no_delivery_only_sales,Schedule GS General Service
+OH,18085,5b1e8b975457a3ef4335b56a,bundled,eia_no_delivery_only_sales,Schedule GS - General Service
+OR,14354,59b1a3525457a3a43d17eed7,bundled,by_hand,Schedule 23 - General Service Small Nonresidential Secondary -TOU- (Single Phase)
+OR,14354,59b1a8145457a3616617eeda,bundled,by_hand,Schedule 23 - General Service Small Nonresidential Secondary -TOU- (Three Phase)
+OR,14354,5ccb439b5457a3b544e327dd,bundled,by_hand,Schedule 23 - General Service Small Nonresidential Secondary (Single Phase)
+OR,14354,5ccb45355457a3f841e327dc,bundled,by_hand,Schedule 23 - General Service Small Nonresidential Secondary (3 Phase)
+OR,14354,5cd049a25457a32f6054e9d2,bundled,by_hand,Schedule 30 - Secondary (Less Than 200kW)
+OR,14354,5cd058f95457a3f93954e9d3,bundled,by_hand,Schedule 28 - Secondary (101-300kW)
+OR,14354,5cd05aa75457a3906054e9d5,bundled,by_hand,Schedule 28 - Secondary (Less Than 50kW)
+OR,15248,5cc21b315457a3b14e67107d,bundled,by_hand,Large Non-Residential Time-of-Day Service Single/Three Phase (Rate 38)
+PA,5487,5d6955c45457a32f05c68cdd,bundled,price,GS - General Service Small
+PA,14715,5ed6825c5457a3a605dd15ab,bundled,price,Small General Service (GS-1)
+PA,14716,5d31ebad5457a3fa67bef217,bundled,price,General Service - Small - GS
+PA,14716,5d31ecc25457a34939bef218,bundled,price,General Service - Medium
+PA,14716,5d31f1ee5457a35d3abef217,bundled,price,RATE GS-Large General Service Secondary
+PA,14940,5ba92b615457a3832cc4a515,bundled,price,GS-PD (Primary-Distribution Power) Procurement Class-2
+PA,14940,61140e4d5457a3e430f802cc,bundled,price,General Service Demand Measured (GSA) Single Phase Class 3
