@@ -9,6 +9,7 @@ from buildstock_rate_impact_calculator.rates.supply_prices import (
     SupplyClass,
     SupplyTables,
     find_supply_price,
+    find_supply_status,
     load_supply_tables,
     supply_class_for,
 )
@@ -248,6 +249,112 @@ class TestScheduleCodesFile:
 
     def test_users_own_prices_carry_no_codes_unless_given(self, tables):
         assert all(not c.schedule_codes for c in tables.classes.values())
+
+
+class TestSupplyStatusOnAUsersOwnTables:
+    HEADER = ["state", "label", "supply_status"]
+
+    @pytest.fixture
+    def files_given(self, tmp_path, tables):
+        """The two files of the ``tables`` fixture, and a status file."""
+        status = _write(
+            tmp_path / "my_status.csv",
+            self.HEADER,
+            [
+                ["XX", "rate_bundled", "bundled"],
+                ["XX", "rate_unknown", "unknown"],
+                ["XX", "rate_small", "bundled"],  # also in the delivery-only list
+            ],
+        )
+        return tmp_path / "my_tariffs.csv", tmp_path / "my_prices.csv", status
+
+    @pytest.fixture
+    def with_status(self, files_given):
+        tariffs, prices, status = files_given
+        return load_supply_tables(tariffs, prices, status_csv=status)
+
+    def test_each_rate_gets_one_of_four_answers(self, with_status):
+        labels = ["rate_medium", "rate_bundled", "rate_unknown", "rate_never_seen"]
+        assert [find_supply_status(with_status, "XX", label) for label in labels] == [
+            "delivery_only", "bundled", "unknown", "not_sorted",
+        ]  # fmt: skip
+
+    def test_a_rate_is_found_by_its_state_and_label(self, with_status):
+        for label in ("rate_medium", "rate_bundled", "rate_unknown"):
+            assert find_supply_status(with_status, "YY", label) == "not_sorted"
+
+    def test_a_rate_in_both_tables_is_delivery_only(self, with_status):
+        assert find_supply_status(with_status, "XX", "rate_small") == "delivery_only"
+        price = find_supply_price(with_status, "XX", 111, "rate_small", 10, YEAR)
+        assert price.usd_per_kwh == SMALL
+
+    def test_the_status_file_changes_no_supply_price(self, tables, with_status):
+        for label in ("rate_small", "rate_medium", "rate_bundled", "rate_unknown"):
+            args = ("XX", 111, label, 40, YEAR)
+            assert find_supply_price(with_status, *args) == find_supply_price(
+                tables, *args
+            )
+
+    @pytest.mark.parametrize("wrong", ["delivery_only", "Bundled", ""])
+    def test_any_other_status_is_an_error(self, tmp_path, files_given, wrong):
+        tariffs, prices, _ = files_given
+        bad = _write(tmp_path / "bad.csv", self.HEADER, [["XX", "rate", wrong]])
+        with pytest.raises(ValueError, match="supply_status of rate rate"):
+            load_supply_tables(tariffs, prices, status_csv=bad)
+
+    def test_tables_made_without_a_status_table_still_work(self):
+        tables = SupplyTables(delivery_only={("XX", "rate"): "all"}, classes={})
+        assert find_supply_status(tables, "XX", "rate") == "delivery_only"
+        assert find_supply_status(tables, "XX", "other") == "not_sorted"
+
+
+class TestStatusTableShippedWithBric:
+    @pytest.fixture(scope="class")
+    def shipped(self):
+        return load_supply_tables()
+
+    @pytest.fixture(scope="class")
+    def rows(self):
+        path = files("buildstock_rate_impact_calculator.data").joinpath(
+            "supply", "bundled_or_unknown_tariffs.csv"
+        )
+        with path.open("r", encoding="utf-8", newline="") as fh:
+            return list(csv.DictReader(fh))
+
+    def test_each_rate_is_listed_once_per_state(self, shipped, rows):
+        assert len(rows) > 80
+        assert len(shipped.other_status) == len(rows)
+
+    def test_no_rate_is_in_both_tables(self, shipped):
+        assert not shipped.other_status.keys() & shipped.delivery_only.keys()
+
+    def test_status_evidence_holds_short_codes_only(self, rows):
+        # Notes written while sorting the rates stay out of the shipped table.
+        assert {r["status_evidence"] for r in rows} <= {
+            "price", "sibling", "supply_test", "text_in_band",
+            "eia_no_delivery_only_sales", "no_eia_reference", "by_hand",
+        }  # fmt: skip
+
+    def test_new_york_example(self, shipped):
+        nyseg, con_ed = "5d309ad95457a3aa1ebef21a", "5cd1ec805457a3192454e9d1"
+        assert find_supply_status(shipped, "NY", nyseg) == "bundled"
+        assert find_supply_status(shipped, "NY", con_ed) == "unknown"
+        assert find_supply_status(shipped, "PA", nyseg) == "not_sorted"
+
+    @pytest.mark.parametrize(
+        ("state", "label"),
+        [
+            ("OR", "5cd05aa75457a3906054e9d5"),  # PacifiCorp, Schedule 28
+            # The five taken out of the delivery-only list: supply is inside
+            ("CT", "5d5ecf5c5457a3a755f1ab36"),  # Eversource, Rate 55
+            ("DE", "5a8330175457a3ef3c914215"),  # Delmarva, medium off-peak
+            ("NJ", "60cb6add5457a32424f53d23"),  # Atlantic City Electric, AGS
+            ("NY", "5d8e4c485457a3092c1dcd3f"),  # Rochester G&E, SC 2
+            ("NY", "5d8e4d165457a3d5431dcd3e"),  # Rochester G&E, SC 3
+        ],
+    )
+    def test_rates_sorted_by_hand_are_bundled(self, shipped, state, label):
+        assert find_supply_status(shipped, state, label) == "bundled"
 
 
 class TestTablesShippedWithBric:

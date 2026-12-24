@@ -14,7 +14,13 @@ each class covers. It only settles which class a building moves to when two
 classes cover the same sizes (BGE's ``medium`` for Schedules G and GS, and
 ``medium_gl`` for GL and P).
 
-BRIC ships a copy of both tables (``data/supply/``) and uses it by default.
+A fourth file, ``bundled_or_unknown_tariffs.csv``, lists the rates that were
+looked at and are not known to be delivery-only: ``bundled`` (the price already
+holds supply) or ``unknown`` (it could not be told). It changes no price. With
+it, :func:`find_supply_status` can tell a complete bill from one that may be too
+low.
+
+BRIC ships a copy of these tables (``data/supply/``) and uses it by default.
 Every function here takes the tables as an input, so a user can pass their own
 files instead: the tables are data, and the steps below are the workflow.
 
@@ -39,6 +45,11 @@ _DATA_PKG = "buildstock_rate_impact_calculator.data"
 _TARIFFS_FILE = "delivery_only_tariffs.csv"
 _PRICES_FILE = "supply_prices.csv"
 _SCHEDULES_FILE = "supply_class_schedules.csv"
+_STATUS_FILE = "bundled_or_unknown_tariffs.csv"
+
+# What the status table may say. A delivery-only rate needs a supply class, so
+# it belongs in the list of delivery-only rates instead.
+_STATUSES = ("bundled", "unknown")
 
 PathLike = str | Path
 ClassKey = tuple[str, str, str]  # (state, utility EIA id, supply class)
@@ -95,11 +106,13 @@ class SupplyClass:
 
 @dataclass
 class SupplyTables:
-    """The two supply tables, read into memory."""
+    """The supply tables, read into memory."""
 
     # (state, URDB label) -> supply class of the rate
     delivery_only: dict[tuple[str, str], str]
     classes: dict[ClassKey, SupplyClass]
+    # (state, URDB label) -> "bundled" or "unknown"
+    other_status: dict[tuple[str, str], str] = field(default_factory=dict)
 
 
 @dataclass
@@ -160,8 +173,9 @@ def load_supply_tables(
     prices_csv: PathLike | None = None,
     *,
     schedules_csv: PathLike | None = None,
+    status_csv: PathLike | None = None,
 ) -> SupplyTables:
-    """Read the two supply tables.
+    """Read the supply tables.
 
     Args:
         tariffs_csv: A list of delivery-only rates, with the columns ``state``,
@@ -175,9 +189,15 @@ def load_supply_tables(
             (codes separated by ``;``). Default: the copy shipped with BRIC,
             but only together with BRIC's own prices; with a user's own
             prices and no file here, the classes carry no codes.
+        status_csv: Rates sorted as bundled or unknown, with the columns
+            ``state``, ``label`` and ``supply_status``. Default: the copy
+            shipped with BRIC.
 
     Returns:
-        The tables, for :func:`find_supply_price`.
+        The tables, for :func:`find_supply_price` and :func:`find_supply_status`.
+
+    Raises:
+        ValueError: If a ``supply_status`` is not ``bundled`` or ``unknown``.
     """
     delivery_only: dict[tuple[str, str], str] = {}
     with _open_table(tariffs_csv, _TARIFFS_FILE) as fh:
@@ -210,7 +230,43 @@ def load_supply_tables(
                     classes[key].schedule_codes = frozenset(
                         c.strip().upper() for c in codes if c.strip()
                     )
-    return SupplyTables(delivery_only=delivery_only, classes=classes)
+
+    other_status: dict[tuple[str, str], str] = {}
+    with _open_table(status_csv, _STATUS_FILE) as fh:
+        for row in csv.DictReader(fh):
+            status = row["supply_status"]
+            if status not in _STATUSES:
+                raise ValueError(
+                    f"supply_status of rate {row['label']} ({row['state']}) is "
+                    f"{status!r}; it must be one of {', '.join(_STATUSES)}"
+                )
+            other_status[(row["state"], row["label"])] = status
+    return SupplyTables(
+        delivery_only=delivery_only, classes=classes, other_status=other_status
+    )
+
+
+def find_supply_status(tables: SupplyTables, state: str, label: str) -> str:
+    """Whether a rate's own price holds the electricity supply.
+
+    Args:
+        tables: From :func:`load_supply_tables`.
+        state: Two-letter state the building is billed in.
+        label: URDB label of the rate.
+
+    Returns:
+        One of four answers:
+
+        * ``"delivery_only"``: supply is billed apart. :func:`find_supply_price`
+          gives its price. A rate in both tables gets this answer.
+        * ``"bundled"``: the price already holds supply; the bill is complete.
+        * ``"unknown"``: looked at, but it could not be told. The bill may be
+          too low.
+        * ``"not_sorted"``: in neither table.
+    """
+    if (state, label) in tables.delivery_only:
+        return "delivery_only"
+    return tables.other_status.get((state, label), "not_sorted")
 
 
 def supply_class_for(
