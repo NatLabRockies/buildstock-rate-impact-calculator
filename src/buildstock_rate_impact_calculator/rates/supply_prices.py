@@ -20,6 +20,10 @@ holds supply) or ``unknown`` (it could not be told). It changes no price. With
 it, :func:`find_supply_status` can tell a complete bill from one that may be too
 low.
 
+A fifth file, ``supply_charges_by_rate.csv``, holds supply charges that go with
+the rate, not with its class, some of them on part of the use only (Delmarva's
+transmission in Maryland). They come on top of the class price.
+
 BRIC ships a copy of these tables (``data/supply/``) and uses it by default.
 Every function here takes the tables as an input, so a user can pass their own
 files instead: the tables are data, and the steps below are the workflow.
@@ -40,12 +44,14 @@ import csv
 from dataclasses import dataclass, field
 from importlib.resources import files
 from pathlib import Path
+from typing import Any
 
 _DATA_PKG = "buildstock_rate_impact_calculator.data"
 _TARIFFS_FILE = "delivery_only_tariffs.csv"
 _PRICES_FILE = "supply_prices.csv"
 _SCHEDULES_FILE = "supply_class_schedules.csv"
 _STATUS_FILE = "bundled_or_unknown_tariffs.csv"
+_CHARGES_FILE = "supply_charges_by_rate.csv"
 
 # What the status table may say. A delivery-only rate needs a supply class, so
 # it belongs in the list of delivery-only rates instead.
@@ -105,6 +111,35 @@ class SupplyClass:
 
 
 @dataclass
+class RateCharge:
+    """A supply charge of one rate, on top of its class price."""
+
+    first_kwh: float | None  # the price per kWh covers this much a month; None: all
+    above_kw: float | None  # the price per kW covers the peak above this; None: all
+    # (year, month) -> ($ per kWh, $ per kW)
+    prices: dict[tuple[int, int], tuple[float, float]] = field(default_factory=dict)
+
+    def for_year(self, year: int) -> dict[str, Any] | None:
+        """The charge as the bill calculator takes it, or ``None`` if a month has none.
+
+        A month with no price in the year takes the same month of the latest
+        earlier year, as the class prices do.
+        """
+        months = []
+        for month in range(1, 13):
+            years = [y for y, m in self.prices if m == month and y <= year]
+            if not years:
+                return None
+            months.append(self.prices[(max(years), month)])
+        return {
+            "usd_per_kwh": [per_kwh for per_kwh, _ in months],
+            "first_kwh": self.first_kwh,
+            "usd_per_kw_month": [per_kw for _, per_kw in months],
+            "above_kw": self.above_kw,
+        }
+
+
+@dataclass
 class SupplyTables:
     """The supply tables, read into memory."""
 
@@ -113,6 +148,8 @@ class SupplyTables:
     classes: dict[ClassKey, SupplyClass]
     # (state, URDB label) -> "bundled" or "unknown"
     other_status: dict[tuple[str, str], str] = field(default_factory=dict)
+    # (state, URDB label) -> the rate's own supply charge
+    charges_by_rate: dict[tuple[str, str], RateCharge] = field(default_factory=dict)
 
 
 @dataclass
@@ -125,6 +162,8 @@ class SupplyPrice:
     was found, they are ``None``: the rate cannot be billed in full.
     ``months_from_earlier_years`` counts the months whose price was carried
     forward from an earlier year, because the year asked for has none.
+    ``extra_charge`` is the rate's own supply charge on top of that price, if it
+    has one.
     """
 
     delivery_only: bool
@@ -132,6 +171,7 @@ class SupplyPrice:
     usd_per_kwh: list[float] | None = None
     usd_per_kw_month: list[float] | None = None
     months_from_earlier_years: int = 0
+    extra_charge: dict[str, Any] | None = None
 
     @property
     def has_price(self) -> bool:
@@ -142,14 +182,17 @@ class SupplyPrice:
         """A delivery-only rate with no supply price: its bill would be too low."""
         return self.delivery_only and not self.has_price
 
-    def record_keys(self) -> dict[str, list[float]]:
+    def record_keys(self) -> dict[str, Any]:
         """The supply price as the keys a load record takes; empty if none."""
         if not self.has_price:
             return {}
-        return {
+        keys: dict[str, Any] = {
             "supply_usd_per_kwh": self.usd_per_kwh,
             "supply_usd_per_kw_month": self.usd_per_kw_month,
         }
+        if self.extra_charge is not None:
+            keys["supply_extra_charge"] = self.extra_charge
+        return keys
 
 
 def _utility_id(eiaid: str | float) -> str:
@@ -168,12 +211,32 @@ def _open_table(path: PathLike | None, bundled_name: str):
     return bundled.open("r", encoding="utf-8", newline="")
 
 
+def _read_charges(path: PathLike | None) -> dict[tuple[str, str], RateCharge]:
+    charges: dict[tuple[str, str], RateCharge] = {}
+    with _open_table(path, _CHARGES_FILE) as fh:
+        for row in csv.DictReader(fh):
+            key = (row["state"], row["label"])
+            limits = _number(row["first_kwh"]), _number(row["above_kw"])
+            charge = charges.setdefault(key, RateCharge(*limits))
+            if limits != (charge.first_kwh, charge.above_kw):
+                raise ValueError(
+                    f"rate {row['label']} ({row['state']}) has more than one "
+                    "first_kwh or above_kw; a rate can have one of each"
+                )
+            charge.prices[(int(row["year"]), int(row["month"]))] = (
+                _number(row["usd_per_kwh"]) or 0.0,
+                _number(row["usd_per_kw_month"]) or 0.0,
+            )
+    return charges
+
+
 def load_supply_tables(
     tariffs_csv: PathLike | None = None,
     prices_csv: PathLike | None = None,
     *,
     schedules_csv: PathLike | None = None,
     status_csv: PathLike | None = None,
+    charges_csv: PathLike | None = None,
 ) -> SupplyTables:
     """Read the supply tables.
 
@@ -192,12 +255,19 @@ def load_supply_tables(
         status_csv: Rates sorted as bundled or unknown, with the columns
             ``state``, ``label`` and ``supply_status``. Default: the copy
             shipped with BRIC.
+        charges_csv: Supply charges that go with a rate, with the columns
+            ``state``, ``label``, ``year``, ``month``, ``usd_per_kwh``,
+            ``first_kwh``, ``usd_per_kw_month`` and ``above_kw``. An empty limit
+            means all of the use. Default: the copy shipped with BRIC, but only
+            together with BRIC's own prices, because a user's own prices may
+            already hold these charges.
 
     Returns:
         The tables, for :func:`find_supply_price` and :func:`find_supply_status`.
 
     Raises:
-        ValueError: If a ``supply_status`` is not ``bundled`` or ``unknown``.
+        ValueError: If a ``supply_status`` is not ``bundled`` or ``unknown``, or
+            if a rate's charges have more than one limit of a kind.
     """
     delivery_only: dict[tuple[str, str], str] = {}
     with _open_table(tariffs_csv, _TARIFFS_FILE) as fh:
@@ -241,8 +311,15 @@ def load_supply_tables(
                     f"{status!r}; it must be one of {', '.join(_STATUSES)}"
                 )
             other_status[(row["state"], row["label"])] = status
+
+    charges_by_rate = {}
+    if charges_csv is not None or prices_csv is None:
+        charges_by_rate = _read_charges(charges_csv)
     return SupplyTables(
-        delivery_only=delivery_only, classes=classes, other_status=other_status
+        delivery_only=delivery_only,
+        classes=classes,
+        other_status=other_status,
+        charges_by_rate=charges_by_rate,
     )
 
 
@@ -365,10 +442,12 @@ def find_supply_price(
     if supply_class not in prices:
         return SupplyPrice(delivery_only=True, supply_class=supply_class)
     per_kwh, per_kw, carried = prices[supply_class]
+    charge = tables.charges_by_rate.get((state, label))
     return SupplyPrice(
         delivery_only=True,
         supply_class=supply_class,
         usd_per_kwh=per_kwh,
         usd_per_kw_month=per_kw,
         months_from_earlier_years=carried,
+        extra_charge=charge.for_year(year) if charge is not None else None,
     )
