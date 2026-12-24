@@ -228,6 +228,18 @@ class TestTablesShippedWithBric:
         assert len(listed) > 200
         assert len(shipped.delivery_only) == len(listed)
 
+    def test_rates_that_already_hold_supply_get_none_added(self, shipped):
+        # Their rate files say the price includes the utility's own supply.
+        rates = [
+            ("CT", 4176, "5d5ecf5c5457a3a755f1ab36"),  # Eversource, Rate 55
+            ("DE", 5027, "5a8330175457a3ef3c914215"),  # Delmarva, medium off-peak
+            ("NJ", 963, "60cb6add5457a32424f53d23"),  # Atlantic City Electric, AGS
+            ("NY", 16183, "5d8e4c485457a3092c1dcd3f"),  # Rochester G&E, SC 2
+            ("NY", 16183, "5d8e4d165457a3d5431dcd3e"),  # Rochester G&E, SC 3
+        ]
+        prices = [find_supply_price(shipped, *rate, 100, YEAR) for rate in rates]
+        assert not any(p.delivery_only or p.has_price for p in prices)
+
     def test_no_rate_was_given_its_class_by_a_tie(self, listed):
         assert [
             r["label"] for r in listed if r["class_evidence"] == "rate_schedule_tie"
